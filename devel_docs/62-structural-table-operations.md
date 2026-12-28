@@ -210,3 +210,59 @@ The following limits remain explicit:
 7. Only fork prerelease `2.4.0-emend.1` at the declared commits receives this scoped structural-card claim. Upstream and other-version compatibility remain unverified.
 
 Explicit exclusions are whole-table preference, PR10 list/blockquote Operations, PR11 pending-card merging, general fenced-code tracking, image input, Mermaid, new writers or Emend review UI, upstream compatibility, version bumps, tags, release work, merge/publication, and current ownership-document updates. Existing list/blockquote fixtures in the inherited presentation matrix are companion observations only; they do not enable PR10 Operations.
+
+
+## Final review fix: pending-hidden source-table association
+
+Production commit `eee74e50bfb1a12fcd6045f9d5aac648ae736ead` closes the broad-review pending-header/delimiter bypass and hardens the two abort-during-freshness tests. Its root and loaded bundle SHA-256 is `304e83602d6e5158250f8f42a03a811c36d66bb50e8ba0d5a126cc6a92eb7b95`. No coordinator, writer, freshness, scanner, Operation-type, correction-loop, or PR11 pending-card behavior changed.
+
+### Root cause and implementation
+
+The exact two-step per-row reproducer produced raw scanner tables `[]`, an accepted table with header/body counts `[3,3]`, and a rejected table with `[2,2]`. Inserting a two-cell row outside every pending token succeeded with `changeCount: 1`, producing accepted counts `[3,3,2]` and rejected counts `[2,2]`. Raw-visible tables already entered actual accept/reject composition, but pending header/delimiter cards hid the raw table, so no Operation group or four-view validation existed and replacement compilation could also minimize a structural row.
+
+`src/table-edit-policy.ts` now associates raw-outside Operations with rejected-view source tables when their complete anchor bytes are identical outside existing tokens. It classifies against that projected geometry for canonical whole-target encoding, inverse-maps the source table ranges to raw offsets, and retains actual raw compiled bytes and original Operation diagnostics for the existing composition checks. The source-region/source-delimiter identity checks remain authoritative in both actual whole-note projections. Strictly nested or non-byte-equivalent token-spanning Operations retain the existing CriticMarkup/strict-Selection deferral. Projected-source insertions defer accepted cell-count equality to actual projection validation because pending accepted and rejected column counts can legitimately differ.
+
+### RED/GREEN and complete local gates
+
+The module-level reproduction is preserved in `task-5-final-fix-reproduction.log`. Before production changes, the four-file regression command had **13 failures and 460 passing controls (473 total)**. It covered pending header, delimiter, and per-row header/delimiter cards at policy and real-compiler boundaries, plus exact two-request/one-correction/zero-freshness/zero-write rejection through both Full-note and Selection. Valid controls require canonical whole-target or insertion bytes, exact pending bytes, and exact accepted/rejected documents.
+
+The covering GREEN run passed **473/473**, the broader focused run **614/614**, and the inherited run **450/450**. The complete suite passed **60 files / 2,357 tests**. `npm run lint`, `npm run build`, and `git diff --check` exited 0.
+
+For the Minor test hardening, both freshness tests now require entry through `vi.waitFor` mock-call assertions, attach the rejection expectation immediately, and keep abort and terminal assertions unconditional. A controlled early-abort double produced two expected failures at the required freshness-entry assertions; normal doubles then passed both tests. No production freshness or abort code changed.
+
+### Final-fix real-Obsidian evidence
+
+The ignored synthetic harness added `pending-hidden-table-validation` to the focused group. Across pending header, delimiter, and per-row cards in both writer modes, six invalid candidates each made two requests and one correction with zero freshness reads/writes and unchanged source, while six valid outside-token counterparts made one exact canonical write with preserved pending bytes. Focused successful-writer totals are now **13 guarded writes and 16 native replacements**; stale and no-op totals remain zero.
+
+Commands used fresh direct-child directories under `test_vault/emend-selection-chat-verify/`:
+
+```bash
+EMEND_VERIFY_EVIDENCE_DIR="evidence-pr09-final-fix-table-operations" timeout --signal=TERM --kill-after=30s 1800s node test_vault/emend-selection-chat-verify/verify.mjs --table-operations
+for group in track-changes-compatibility emend-authorship in-token-rejection stabilization modification-controller markdown-scanner edit-freshness edit-target-flow sessions; do
+	EMEND_VERIFY_EVIDENCE_DIR="evidence-pr09-final-fix-${group}" timeout --signal=TERM --kill-after=30s 1800s node test_vault/emend-selection-chat-verify/verify.mjs "--${group}" || exit 1
+done
+EMEND_VERIFY_EVIDENCE_DIR="evidence-pr09-final-fix-default" timeout --signal=TERM --kill-after=30s 1800s node test_vault/emend-selection-chat-verify/verify.mjs
+```
+
+| Group | Exit | Scenarios | Assertions |
+| --- | ---: | ---: | ---: |
+| `--table-operations` | 0 | 7 / 0 failed | 710 |
+| `--track-changes-compatibility` | 0 | 8 / 0 | 857 |
+| `--emend-authorship` | 0 | 5 / 0 | 114 |
+| `--in-token-rejection` | 0 | 5 / 0 | 62 |
+| `--stabilization` | 0 | 6 / 0 | 55 |
+| `--modification-controller` | 0 | 6 / 0 | 73 |
+| `--markdown-scanner` | 0 | 10 / 0 | 319 |
+| `--edit-freshness` | 0 | 24 / 0 | 227 |
+| `--edit-target-flow` | 0 | 5 / 0 | 95 |
+| `--sessions` | 0 | 9 / 0 | 156 |
+| default | 0 | 28 / 0 | 589 |
+| **Combined** | **all 0** | **113 / 0** | **3,257** |
+
+Every green summary has production HEAD `eee74e50bfb1a12fcd6045f9d5aac648ae736ead`, matching root/loaded bundle SHA-256 `304e83602d6e5158250f8f42a03a811c36d66bb50e8ba0d5a126cc6a92eb7b95`, `loadedBundleMatchedRoot: true`, and the declared fork `2.4.0-emend.1` asset provenance. The intentional failing control exited **1** with 0 passed scenarios, 1 intentional failure, and 0 assertions; its identity also matched.
+
+The complete recursive artifact/privacy audit passed all 11 green groups: **183 request logs, 436 validated PNGs, 31 sanitized surfaces (22 parsed JSON artifacts and 9 privacy screenshots), and 6,259 recursively parsed string values** with zero private correction/rejected-content violations. It independently checked the six pending rejection and six valid records, exact writer counts, companion assets, enabled-plugin set, request-log credential/header exclusions, and root/loaded identity.
+
+Three focused attempts preserved as `evidence-pr09-final-fix-table-operations-red-{1,2,3}` encountered the known CDP `Promise was collected` transport flake at different older parity/presentation points. The first also contained the corrected harness-only object-versus-array response assertion; the product had already returned the required two-request table rejection. The second completed all 97 new pending assertions, and the third completed parity and all new assertions before the transport error. The unchanged fourth complete run passed 7/710. These attempts are harness transport/setup evidence, not product compatibility failures or silently discarded results.
+
+All environment, presentation, CRLF, companion-version, input, accessibility, and real-provider limitations in the preceding sections remain unchanged. This fix adds no upstream, universal Live Preview/Reading, open-editor CRLF, PR10, PR11, or real-provider claim. Exactly one scoped final re-review remains controller-owned.
