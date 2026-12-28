@@ -2219,6 +2219,30 @@ describe('SelectionEditRequestCoordinator', () => {
 		expect(strictSnapshot.fullText).toBe(fullText);
 	});
 
+	it('keeps a safe-cell payload violation strictly inside a pending token terminal', async () => {
+		const fullText = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n';
+		const snapshot = makeSnapshot(fullText, 'one');
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: 'one',
+			replacement: 'bad | pipe',
+		}]);
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({
+			code: 'in-token-selection',
+			correctionEligible: false,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(onRetry).not.toHaveBeenCalled();
+		expectNoFreshnessOrWrite(adapter);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
 	it('rejects an invalid outside-token structural composition atomically', async () => {
 		const pending = '{~~one~>uno~~}';
 		const fullText = `| A | B |\n| --- | --- |\n| ${pending} | two |\n| keep | last |\n`;

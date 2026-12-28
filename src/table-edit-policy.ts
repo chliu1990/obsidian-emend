@@ -64,6 +64,8 @@ interface TableComposition {
 	readonly annotated: string;
 	readonly accepted: string;
 	readonly rejected: string;
+	readonly tableIndex: number;
+	readonly tableCount: number;
 }
 
 interface TableRows {
@@ -272,12 +274,17 @@ function validateTableGroup(
 	if (!first || !table) {
 		return undefined;
 	}
-	const composition = composeTable(plan.fullText, table, group);
-	const structural = group.filter((candidate) => isStructural(candidate));
-	const firstStructural = structural[0] ?? first;
+	const independentGroup = withoutStrictlyNestedOperations(plan.fullText, group);
+	const firstIndependent = independentGroup[0];
+	if (!firstIndependent) {
+		return undefined;
+	}
+	const composition = composeTable(plan, table);
+	const structural = independentGroup.filter((candidate) => isStructural(candidate));
+	const firstStructural = structural[0] ?? firstIndependent;
 	const violations: OperationViolation[] = [];
 
-	for (const classified of group) {
+	for (const classified of independentGroup) {
 		if (classified.kind !== 'safe-cell') {
 			continue;
 		}
@@ -286,7 +293,7 @@ function validateTableGroup(
 			violations.push({ classified, field: payloadField });
 		}
 	}
-	const safeRowViolation = validateSafeRows(plan.fullText, group);
+	const safeRowViolation = validateSafeRows(plan.fullText, independentGroup);
 	if (safeRowViolation) {
 		violations.push(safeRowViolation);
 	}
@@ -333,8 +340,18 @@ function validateTableGroup(
 		return earliestViolation(violations, analysis);
 	}
 	if (
-		!validateProjectedTable(composition.accepted, originalHeader) ||
-		!validateProjectedTable(composition.rejected, originalHeader)
+		!validateProjectedTable(
+			composition.accepted,
+			originalHeader,
+			composition.tableIndex,
+			composition.tableCount,
+		) ||
+		!validateProjectedTable(
+			composition.rejected,
+			originalHeader,
+			composition.tableIndex,
+			composition.tableCount,
+		)
 	) {
 		violations.push({
 			classified: firstStructural,
@@ -354,60 +371,53 @@ function earliestViolation(
 	)[0];
 }
 
-function composeTable(
+function withoutStrictlyNestedOperations(
 	fullText: string,
-	table: MarkdownTable,
 	group: readonly ClassifiedTableOperation[],
-): TableComposition | undefined {
-	const original = fullText.slice(table.start, table.end);
-	const composition = prepareTableComposition(original, annotateTable(original, table, group));
-	if (composition) {
-		return composition;
-	}
-
+): readonly ClassifiedTableOperation[] {
 	let tokens;
 	try {
 		tokens = parseCriticMarkup(fullText);
 	} catch {
-		return undefined;
+		return group;
 	}
-	const crossing = tokens.filter((token) =>
-		(token.start < table.end && token.end > table.end) ||
-		(token.start < table.start && token.end > table.start)
-	);
-	if (crossing.length === 0) {
+	return group.filter(({ operation }) => {
+		const start = compiledOperationStart(operation);
+		const end = operation.operationType === 'insert' ? start : operation.end;
+		return !tokens.some((token) => start > token.start && end < token.end);
+	});
+}
+
+function composeTable(
+	plan: TableEditPlan,
+	table: MarkdownTable,
+): TableComposition | undefined {
+	const tableIndex = plan.tables.indexOf(table);
+	if (tableIndex < 0) {
 		return undefined;
-	}
-	let maskedOriginal = original;
-	for (const token of crossing) {
-		if (token.start < table.start || token.start >= table.end) {
-			continue;
-		}
-		const start = token.start - table.start;
-		maskedOriginal = `${maskedOriginal.slice(0, start)} ${maskedOriginal.slice(start + 1)}`;
 	}
 	return prepareTableComposition(
-		maskedOriginal,
-		annotateTable(maskedOriginal, table, group),
+		plan.fullText,
+		annotateFullText(plan.fullText, plan.operations),
+		tableIndex,
+		plan.tables.length,
 	);
 }
 
-function annotateTable(
+function annotateFullText(
 	original: string,
-	table: MarkdownTable,
-	group: readonly ClassifiedTableOperation[],
+	operations: readonly GuardedMarkdownOperation[],
 ): string {
 	let annotated = original;
-	const ordered = group.slice().sort((left, right) =>
-		compiledOperationStart(right.operation) - compiledOperationStart(left.operation) ||
-		right.operation.operation - left.operation.operation
+	const ordered = operations.slice().sort((left, right) =>
+		compiledOperationStart(right) - compiledOperationStart(left) ||
+		right.operation - left.operation
 	);
-	for (const classified of ordered) {
-		const operation = classified.operation;
-		const start = compiledOperationStart(operation) - table.start;
-		const end = operation.operationType === 'insert' ? start : operation.end - table.start;
+	for (const operation of ordered) {
+		const start = compiledOperationStart(operation);
+		const end = operation.operationType === 'insert' ? start : operation.end;
 		const target = original.slice(start, end);
-		const compiledText = operation.compiledText ?? fallbackCompiledText(classified, target);
+		const compiledText = operation.compiledText ?? fallbackCompiledText(operation, target);
 		annotated = `${annotated.slice(0, start)}${compiledText}${annotated.slice(end)}`;
 	}
 	return annotated;
@@ -416,6 +426,8 @@ function annotateTable(
 function prepareTableComposition(
 	original: string,
 	annotated: string,
+	tableIndex: number,
+	tableCount: number,
 ): TableComposition | undefined {
 	try {
 		prepareCriticMarkupEdit(original, annotated);
@@ -424,6 +436,8 @@ function prepareTableComposition(
 			annotated,
 			accepted: toAcceptView(annotated),
 			rejected: toRejectView(annotated),
+			tableIndex,
+			tableCount,
 		};
 	} catch {
 		return undefined;
@@ -431,10 +445,9 @@ function prepareTableComposition(
 }
 
 function fallbackCompiledText(
-	classified: ClassifiedTableOperation,
+	operation: GuardedMarkdownOperation,
 	target: string,
 ): string {
-	const operation = classified.operation;
 	switch (operation.operationType) {
 		case 'insert':
 			return createEmendCriticMarkupToken('insertion', operation.text ?? '');
@@ -456,7 +469,7 @@ function hasAllowlistedTokenGeometry(
 ): boolean {
 	const operation = classified.operation;
 	const target = fullText.slice(operation.start, operation.end);
-	const compiledText = operation.compiledText ?? fallbackCompiledText(classified, target);
+	const compiledText = operation.compiledText ?? fallbackCompiledText(operation, target);
 	let tokens;
 	try {
 		tokens = parseCriticMarkup(compiledText);
@@ -530,7 +543,7 @@ function preservesTableRowStructure(
 		const start = compiledOperationStart(operation) - row.start;
 		const end = operation.operationType === 'insert' ? start : operation.end - row.start;
 		const target = original.slice(start, end);
-		const compiledText = operation.compiledText ?? fallbackCompiledText(classified, target);
+		const compiledText = operation.compiledText ?? fallbackCompiledText(operation, target);
 		annotated = `${annotated.slice(0, start)}${compiledText}${annotated.slice(end)}`;
 	}
 	try {
@@ -554,7 +567,7 @@ function preservesCrossCellRowStructure(
 	const start = operation.start - row.start;
 	const end = operation.end - row.start;
 	const target = original.slice(start, end);
-	const compiledText = operation.compiledText ?? fallbackCompiledText(classified, target);
+	const compiledText = operation.compiledText ?? fallbackCompiledText(operation, target);
 	const annotated = `${original.slice(0, start)}${compiledText}${original.slice(end)}`;
 	try {
 		const contentStart = row.contentStart - row.start;
@@ -715,13 +728,16 @@ function validateOriginalTable(
 	});
 }
 
-function validateProjectedTable(text: string, originalHeader: RowProfile): boolean {
+function validateProjectedTable(
+	text: string,
+	originalHeader: RowProfile,
+	tableIndex: number,
+	tableCount: number,
+): boolean {
 	const scan = scanMarkdown(text);
 	const { tables } = scanMarkdownEditStructure(scan);
-	const table = tables[0];
-	if (
-		!table || tables.length !== 1 || table.start !== 0 || table.end !== text.length
-	) {
+	const table = tables[tableIndex];
+	if (!table || tables.length !== tableCount) {
 		return false;
 	}
 	const rows = getOriginalTableRows(scan.lines, table);

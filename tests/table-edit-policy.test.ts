@@ -473,11 +473,63 @@ describe('structural table edit policy', () => {
 		], 1, 'replacement');
 	});
 
-	it('validates a structural edit outside a cross-boundary substitution token', () => {
-		const fullText = '| A | B |\n| --- | --- |\n| one | two |\n| pending | {~~two~>two |\n\n~~} after';
+	it.each([
+		{
+			label: 'table end',
+			fullText: '| A | B |\n| --- | --- |\n| one | two |\n| pending | {~~two~>two |\n\n~~} |',
+			target: '| one | two |\n',
+		},
+		{
+			label: 'table start',
+			fullText: '{~~before\n| ~>before\n| ~~}A | B |\n| --- | --- |\n| one | two |\n| pending | two |\n',
+			target: '| one | two |\n',
+		},
+	])('validates a structural edit outside a token crossing the $label', ({
+		fullText,
+		target,
+	}) => {
 		expect(findTableEditViolation(planTableEdits(fullText, [
-			wholeReplaceOperation(fullText, '| one | two |\n', '| first | second |\n'),
+			wholeReplaceOperation(fullText, target, target.replace('one', 'first').replace('two', 'second')),
 		]))).toBeUndefined();
+	});
+
+	it.each([
+		{
+			label: 'accepted table at table end',
+			fullText: '| A | B |\n| --- | --- |\n| one | two |\n| pending | {~~two |~>two\n\n~~}',
+			target: '| one | two |\n',
+		},
+		{
+			label: 'rejected table at table end',
+			fullText: '| A | B |\n| --- | --- |\n| one | two |\n| pending | {~~two~>two |\n\n~~} after',
+			target: '| one | two |\n',
+		},
+		{
+			label: 'accepted table at table start',
+			fullText: '{~~before\n~>before\n| ~~}A | B |\n--- | --- |\none | two |\npending | two |\n',
+			target: 'one | two |\n',
+		},
+		{
+			label: 'rejected table at table start',
+			fullText: '{~~before\n| ~>before\n~~}A | B |\n--- | --- |\none | two |\npending | two |\n',
+			target: 'one | two |\n',
+		},
+	])('rejects a malformed $label using actual token semantics', ({
+		fullText,
+		target,
+	}) => {
+		expectTableViolation(fullText, [
+			wholeReplaceOperation(fullText, target, target.replace('one', 'first').replace('two', 'second')),
+		], 1);
+	});
+
+	it('retains outside-token violations when a later Operation is strictly nested', () => {
+		const fullText = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n| keep | last |\n';
+		const operations = [
+			wholeReplaceOperation(fullText, '| keep | last |\n', '| kept | final | extra |\n'),
+			replaceOperation(fullText, 'one', 'bad | pipe', 2),
+		];
+		expectTableViolation(fullText, operations, 1, 'replacement');
 	});
 
 	it('defers invalid pending-token compositions to CriticMarkup validation', () => {

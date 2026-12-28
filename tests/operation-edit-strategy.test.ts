@@ -1,7 +1,12 @@
 import { TFile } from 'obsidian';
 import { describe, expect, it, vi } from 'vitest';
 import type { RequestContext } from '../src/context';
-import { parseCriticMarkup, toRejectView } from '../src/critic-markup';
+import {
+	parseCriticMarkup,
+	toAcceptView as acceptWholeNote,
+	toRejectView,
+} from '../src/critic-markup';
+import { scanMarkdown, scanMarkdownEditStructure } from '../src/markdown-scanner';
 import * as editStrategyModule from '../src/edit-strategy';
 import { getEditStrategy } from '../src/edit-strategy';
 import { EditResponseValidationError } from '../src/edit-validation';
@@ -63,6 +68,27 @@ function toAcceptView(text: string): string {
 		cursor = token.end;
 	}
 	return result + text.slice(cursor);
+}
+
+function hasConsistentTwoCellTable(text: string): boolean {
+	const { tables } = scanMarkdownEditStructure(scanMarkdown(text));
+	if (tables.length !== 1) {
+		return false;
+	}
+	const table = tables[0];
+	if (!table) {
+		return false;
+	}
+	const rows = [table.header, ...table.body];
+	const header = text.slice(table.header.start, table.header.contentEnd).trim();
+	const leadingOuterPipe = header.startsWith('|');
+	const trailingOuterPipe = header.endsWith('|');
+	return rows.every((row) => {
+		const content = text.slice(row.start, row.contentEnd).trim();
+		return row.cells.length === 2 &&
+			content.startsWith('|') === leadingOuterPipe &&
+			content.endsWith('|') === trailingOuterPipe;
+	});
 }
 
 describe('operation EditStrategy protocol', () => {
@@ -1266,22 +1292,88 @@ describe('Markdown structural edit safeguards', () => {
 		});
 	});
 
-	it('preserves a valid edit outside a cross-boundary token in accept and reject views', () => {
-		const pending = '{~~two~>two |\n\n~~}';
-		const fullText = `| A | B |\n| --- | --- |\n| one | two |\n| pending | ${pending} after`;
-		const preparation = prepare(fullText, [{
-			type: 'replace',
+	it.each([
+		{
+			label: 'table end',
+			pending: '{~~two~>two |\n\n~~}',
+			original: '| A | B |\n| --- | --- |\n| one | two |\n| pending | {~~two~>two |\n\n~~} |',
 			target: '| one | two |\n',
-			replacement: '| first | second |\n',
+			accepted: '| A | B |\n| --- | --- |\n| first | second |\n| pending | two |\n\n |',
+			rejected: '| A | B |\n| --- | --- |\n| one | two |\n| pending | two |',
+		},
+		{
+			label: 'table start',
+			pending: '{~~before\n| ~>before\n| ~~}',
+			original: '{~~before\n| ~>before\n| ~~}A | B |\n| --- | --- |\n| one | two |\n| pending | two |\n',
+			target: '| one | two |\n',
+			accepted: 'before\n| A | B |\n| --- | --- |\n| first | second |\n| pending | two |\n',
+			rejected: 'before\n| A | B |\n| --- | --- |\n| one | two |\n| pending | two |\n',
+		},
+	])('preserves valid edits outside a token crossing the $label with exact projections', ({
+		pending,
+		original,
+		target,
+		accepted,
+		rejected,
+	}) => {
+		const preparation = prepare(original, [{
+			type: 'replace',
+			target,
+			replacement: target.replace('one', 'first').replace('two', 'second'),
 		}]);
 		expect(preparation.changeCount).toBe(1);
 		expect(preparation.annotatedMarkdown).toContain(pending);
-		expect(toAcceptView(preparation.annotatedMarkdown)).toBe(
-			'| A | B |\n| --- | --- |\n| first | second |\n| pending | two |\n\n after',
-		);
-		expect(toRejectView(preparation.annotatedMarkdown)).toBe(
-			'| A | B |\n| --- | --- |\n| one | two |\n| pending | two after',
-		);
+		const actualAccepted = acceptWholeNote(preparation.annotatedMarkdown);
+		const actualRejected = toRejectView(preparation.annotatedMarkdown);
+		expect(actualAccepted).toBe(accepted);
+		expect(actualRejected).toBe(rejected);
+		expect(hasConsistentTwoCellTable(actualAccepted)).toBe(true);
+		expect(hasConsistentTwoCellTable(actualRejected)).toBe(true);
+	});
+
+	it.each([
+		{
+			label: 'accepted table at table end',
+			original: '| A | B |\n| --- | --- |\n| one | two |\n| pending | {~~two |~>two\n\n~~}',
+			target: '| one | two |\n',
+			acceptedValid: false,
+			rejectedValid: true,
+		},
+		{
+			label: 'rejected table at table end',
+			original: '| A | B |\n| --- | --- |\n| one | two |\n| pending | {~~two~>two |\n\n~~} after',
+			target: '| one | two |\n',
+			acceptedValid: true,
+			rejectedValid: false,
+		},
+		{
+			label: 'accepted table at table start',
+			original: '{~~before\n~>before\n| ~~}A | B |\n--- | --- |\none | two |\npending | two |\n',
+			target: 'one | two |\n',
+			acceptedValid: false,
+			rejectedValid: true,
+		},
+		{
+			label: 'rejected table at table start',
+			original: '{~~before\n| ~>before\n~~}A | B |\n--- | --- |\none | two |\npending | two |\n',
+			target: 'one | two |\n',
+			acceptedValid: true,
+			rejectedValid: false,
+		},
+	])('rejects a malformed $label using actual whole-note projections', ({
+		original,
+		target,
+		acceptedValid,
+		rejectedValid,
+	}) => {
+		expect(hasConsistentTwoCellTable(acceptWholeNote(original))).toBe(acceptedValid);
+		expect(hasConsistentTwoCellTable(toRejectView(original))).toBe(rejectedValid);
+		const error = structuralError(() => prepare(original, [{
+			type: 'replace',
+			target,
+			replacement: target.replace('one', 'first').replace('two', 'second'),
+		}]));
+		expect(error).toMatchObject({ code: 'table-structure-edit', operation: 1 });
 	});
 });
 
