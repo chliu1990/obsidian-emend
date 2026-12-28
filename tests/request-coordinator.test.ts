@@ -1426,6 +1426,46 @@ describe('EditRequestCoordinator', () => {
 	});
 
 	it.each([
+		{
+			label: 'ordinal table membership changes',
+			sourceText: '{~~A | B~>A B~~}\n| --- | --- |\n| a | b |\n\n| H | I |\n| ---- | ---- |\n| one | two |\n\n| C | D |\n{~~nope~>| --- | --- |~~}\n| c | d |',
+			operations: [
+				{ type: 'replace', target: '| H | I |', replacement: '| H | I | J |' },
+				{ type: 'replace', target: '| ---- | ---- |', replacement: '| ---- | ---- | ---- |' },
+				{ type: 'replace', target: '| one | two |\n', replacement: '| one | two | three | four |\n' },
+			],
+		},
+		{
+			label: 'outside projection violation before nested Operation',
+			sourceText: '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n| keep | last |\n| pending | {~~two~>two |\n\n~~} after',
+			operations: [
+				{ type: 'replace', target: '| keep | last |\n', replacement: '| kept | final |\n' },
+				{ type: 'replace', target: 'one', replacement: 'bad | pipe' },
+			],
+		},
+	])('rejects $label before the Full-note writer', async ({ sourceText, operations }) => {
+		const response = JSON.stringify(operations);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'replacement',
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
+	it.each([
 		[
 			'minimized delimiter fragmentation',
 			'| Left | Right |\n| --- | --- |\n| \\| two | three |',

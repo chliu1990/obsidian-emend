@@ -64,8 +64,9 @@ interface TableComposition {
 	readonly annotated: string;
 	readonly accepted: string;
 	readonly rejected: string;
-	readonly tableIndex: number;
-	readonly tableCount: number;
+	readonly startMarker: string;
+	readonly endMarker: string;
+	readonly containedEnd: boolean;
 }
 
 interface TableRows {
@@ -279,7 +280,11 @@ function validateTableGroup(
 	if (!firstIndependent) {
 		return undefined;
 	}
-	const composition = composeTable(plan, table);
+	const compositionOperations = withoutStrictlyNestedOperations(
+		plan.fullText,
+		[...analysis.classifications.values()],
+	).map((classified) => classified.operation);
+	const composition = composeTable(plan, table, compositionOperations);
 	const structural = independentGroup.filter((candidate) => isStructural(candidate));
 	const firstStructural = structural[0] ?? firstIndependent;
 	const violations: OperationViolation[] = [];
@@ -343,14 +348,16 @@ function validateTableGroup(
 		!validateProjectedTable(
 			composition.accepted,
 			originalHeader,
-			composition.tableIndex,
-			composition.tableCount,
+			composition.startMarker,
+			composition.endMarker,
+			composition.containedEnd,
 		) ||
 		!validateProjectedTable(
 			composition.rejected,
 			originalHeader,
-			composition.tableIndex,
-			composition.tableCount,
+			composition.startMarker,
+			composition.endMarker,
+			composition.containedEnd,
 		)
 	) {
 		violations.push({
@@ -391,22 +398,81 @@ function withoutStrictlyNestedOperations(
 function composeTable(
 	plan: TableEditPlan,
 	table: MarkdownTable,
+	operations: readonly GuardedMarkdownOperation[],
 ): TableComposition | undefined {
-	const tableIndex = plan.tables.indexOf(table);
-	if (tableIndex < 0) {
+	let tokens;
+	try {
+		tokens = parseCriticMarkup(plan.fullText);
+	} catch {
 		return undefined;
 	}
+	let regionStart = table.start;
+	let regionEnd = table.end;
+	for (const token of tokens) {
+		if (
+			(token.start < table.end && token.end > table.end) ||
+			(token.start < table.start && token.end > table.start)
+		) {
+			regionStart = Math.min(regionStart, token.start);
+			regionEnd = Math.max(regionEnd, token.end);
+		}
+	}
+	const compiledTexts = new Map<GuardedMarkdownOperation, string>();
+	for (const operation of operations) {
+		const start = compiledOperationStart(operation);
+		const end = operation.operationType === 'insert' ? start : operation.end;
+		compiledTexts.set(
+			operation,
+			operation.compiledText ?? fallbackCompiledText(
+				operation,
+				plan.fullText.slice(start, end),
+			),
+		);
+	}
+	const annotated = annotateFullText(plan.fullText, operations, compiledTexts);
+	let markerBase = `EMEND_TABLE_REGION_${table.start}_${table.end}`;
+	while (annotated.includes(markerBase)) {
+		markerBase = `${markerBase}_X`;
+	}
+	const startMarker = `${markerBase}_START`;
+	const endMarker = `${markerBase}_END`;
+	const annotatedStart = annotatedOffset(operations, regionStart, false, compiledTexts);
+	const annotatedEnd = annotatedOffset(operations, regionEnd, true, compiledTexts);
+	let marked = `${annotated.slice(0, annotatedEnd)}${endMarker}${annotated.slice(annotatedEnd)}`;
+	marked = `${marked.slice(0, annotatedStart)}${startMarker}${marked.slice(annotatedStart)}`;
 	return prepareTableComposition(
 		plan.fullText,
-		annotateFullText(plan.fullText, plan.operations),
-		tableIndex,
-		plan.tables.length,
+		annotated,
+		marked,
+		startMarker,
+		endMarker,
+		regionEnd === table.end,
 	);
+}
+
+function annotatedOffset(
+	operations: readonly GuardedMarkdownOperation[],
+	boundary: number,
+	includeAtBoundary: boolean,
+	compiledTexts: ReadonlyMap<GuardedMarkdownOperation, string>,
+): number {
+	let offset = boundary;
+	for (const operation of operations) {
+		const start = compiledOperationStart(operation);
+		if (start > boundary || (!includeAtBoundary && start === boundary)) {
+			continue;
+		}
+		const end = operation.operationType === 'insert' ? start : operation.end;
+		const compiledText = compiledTexts.get(operation) ?? '';
+		offset += compiledText.length - (end - start);
+	}
+	return offset;
 }
 
 function annotateFullText(
 	original: string,
 	operations: readonly GuardedMarkdownOperation[],
+	compiledTexts: ReadonlyMap<GuardedMarkdownOperation, string>,
 ): string {
 	let annotated = original;
 	const ordered = operations.slice().sort((left, right) =>
@@ -416,8 +482,7 @@ function annotateFullText(
 	for (const operation of ordered) {
 		const start = compiledOperationStart(operation);
 		const end = operation.operationType === 'insert' ? start : operation.end;
-		const target = original.slice(start, end);
-		const compiledText = operation.compiledText ?? fallbackCompiledText(operation, target);
+		const compiledText = compiledTexts.get(operation) ?? '';
 		annotated = `${annotated.slice(0, start)}${compiledText}${annotated.slice(end)}`;
 	}
 	return annotated;
@@ -426,18 +491,21 @@ function annotateFullText(
 function prepareTableComposition(
 	original: string,
 	annotated: string,
-	tableIndex: number,
-	tableCount: number,
+	marked: string,
+	startMarker: string,
+	endMarker: string,
+	containedEnd: boolean,
 ): TableComposition | undefined {
 	try {
 		prepareCriticMarkupEdit(original, annotated);
 		return {
 			original,
 			annotated,
-			accepted: toAcceptView(annotated),
-			rejected: toRejectView(annotated),
-			tableIndex,
-			tableCount,
+			accepted: toAcceptView(marked),
+			rejected: toRejectView(marked),
+			startMarker,
+			endMarker,
+			containedEnd,
 		};
 	} catch {
 		return undefined;
@@ -731,22 +799,39 @@ function validateOriginalTable(
 function validateProjectedTable(
 	text: string,
 	originalHeader: RowProfile,
-	tableIndex: number,
-	tableCount: number,
+	startMarker: string,
+	endMarker: string,
+	containedEnd: boolean,
 ): boolean {
-	const scan = scanMarkdown(text);
+	const markerStart = text.indexOf(startMarker);
+	const markerEnd = text.indexOf(endMarker);
+	if (
+		markerStart < 0 ||
+		markerEnd < markerStart + startMarker.length ||
+		markerStart !== text.lastIndexOf(startMarker) ||
+		markerEnd !== text.lastIndexOf(endMarker)
+	) {
+		return false;
+	}
+	const unmarked = `${text.slice(0, markerStart)}${text.slice(markerStart + startMarker.length, markerEnd)}${text.slice(markerEnd + endMarker.length)}`;
+	const contentStart = markerStart;
+	const contentEnd = markerEnd - startMarker.length;
+	const scan = scanMarkdown(unmarked);
 	const { tables } = scanMarkdownEditStructure(scan);
-	const table = tables[tableIndex];
-	if (!table || tables.length !== tableCount) {
+	const candidates = tables.filter((table) =>
+		table.start >= contentStart && table.start < contentEnd
+	);
+	const table = candidates[0];
+	if (!table || candidates.length !== 1 || (containedEnd && table.end !== contentEnd)) {
 		return false;
 	}
 	const rows = getOriginalTableRows(scan.lines, table);
-	const projectedHeader = getRowProfile(text, rows.header, scan.lines);
-	if (!projectedHeader || !isDelimiterRow(text, rows.delimiter)) {
+	const projectedHeader = getRowProfile(unmarked, rows.header, scan.lines);
+	if (!projectedHeader || !isDelimiterRow(unmarked, rows.delimiter)) {
 		return false;
 	}
 	return rows.all.every((row) => {
-		const profile = getRowProfile(text, row, scan.lines);
+		const profile = getRowProfile(unmarked, row, scan.lines);
 		return profile?.cellCount === projectedHeader.cellCount && sameRowIdentity(profile, originalHeader);
 	});
 }

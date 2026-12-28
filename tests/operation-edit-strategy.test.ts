@@ -1375,6 +1375,33 @@ describe('Markdown structural edit safeguards', () => {
 		}]));
 		expect(error).toMatchObject({ code: 'table-structure-edit', operation: 1 });
 	});
+
+	it('rejects the affected table when token semantics replace ordinal table membership', () => {
+		const original = '{~~A | B~>A B~~}\n| --- | --- |\n| a | b |\n\n| H | I |\n| ---- | ---- |\n| one | two |\n\n| C | D |\n{~~nope~>| --- | --- |~~}\n| c | d |';
+		const error = structuralError(() => prepare(original, [
+			{ type: 'replace', target: '| H | I |', replacement: '| H | I | J |' },
+			{ type: 'replace', target: '| ---- | ---- |', replacement: '| ---- | ---- | ---- |' },
+			{ type: 'replace', target: '| one | two |\n', replacement: '| one | two | three | four |\n' },
+		]));
+		expect(error).toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'replacement',
+		});
+	});
+
+	it('retains an outside projection violation before a strictly nested Operation', () => {
+		const original = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n| keep | last |\n| pending | {~~two~>two |\n\n~~} after';
+		const error = structuralError(() => prepare(original, [
+			{ type: 'replace', target: '| keep | last |\n', replacement: '| kept | final |\n' },
+			{ type: 'replace', target: 'one', replacement: 'bad | pipe' },
+		]));
+		expect(error).toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'replacement',
+		});
+	});
 });
 
 describe('conservative Markdown boundary safeguards', () => {

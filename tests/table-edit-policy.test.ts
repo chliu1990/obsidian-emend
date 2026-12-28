@@ -532,6 +532,25 @@ describe('structural table edit policy', () => {
 		expectTableViolation(fullText, operations, 1, 'replacement');
 	});
 
+	it('binds projected tables to source identity when token semantics replace table membership', () => {
+		const fullText = '{~~A | B~>A B~~}\n| --- | --- |\n| a | b |\n\n| H | I |\n| ---- | ---- |\n| one | two |\n\n| C | D |\n{~~nope~>| --- | --- |~~}\n| c | d |';
+		const operations = [
+			wholeReplaceOperation(fullText, '| H | I |', '| H | I | J |'),
+			wholeReplaceOperation(fullText, '| ---- | ---- |', '| ---- | ---- | ---- |', 2),
+			wholeReplaceOperation(fullText, '| one | two |\n', '| one | two | three | four |\n', 3),
+		];
+		expectTableViolation(fullText, operations, 1, 'replacement');
+	});
+
+	it('retains an outside projection violation before a strictly nested Operation', () => {
+		const fullText = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n| keep | last |\n| pending | {~~two~>two |\n\n~~} after';
+		const operations = [
+			wholeReplaceOperation(fullText, '| keep | last |\n', '| kept | final |\n'),
+			replaceOperation(fullText, 'one', 'bad | pipe', 2),
+		];
+		expectTableViolation(fullText, operations, 1, 'replacement');
+	});
+
 	it('defers invalid pending-token compositions to CriticMarkup validation', () => {
 		const fullText = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n';
 		const nested = replaceOperation(
