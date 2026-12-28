@@ -278,6 +278,7 @@ function validateTableGroup(
 	}
 	const structural = group.filter((candidate) => isStructural(candidate));
 	const firstStructural = structural[0] ?? first;
+	const violations: OperationViolation[] = [];
 
 	for (const classified of group) {
 		if (classified.kind !== 'safe-cell') {
@@ -285,29 +286,38 @@ function validateTableGroup(
 		}
 		const payloadField = getPayloadField(classified.operation);
 		if (payloadField && hasTableStructureCharacters(classified.operation[payloadField] ?? '')) {
-			return { classified, field: payloadField };
+			violations.push({ classified, field: payloadField });
 		}
 	}
+	const safeRowViolation = validateSafeRows(plan.fullText, group);
+	if (safeRowViolation) {
+		violations.push(safeRowViolation);
+	}
 
-	if (structural.length === 0) {
-		return validateSafeRows(plan.fullText, group);
+	const candidateHasStructural = [...analysis.classifications.values()].some(isStructural);
+	if (structural.length === 0 && !candidateHasStructural) {
+		return earliestViolation(violations, analysis);
 	}
 
 	const originalRows = getOriginalTableRows(analysis.lines, table);
 	const originalHeader = getRowProfile(plan.fullText, originalRows.header, analysis.lines);
 	if (!originalHeader || !validateOriginalTable(plan.fullText, analysis.lines, originalRows)) {
-		return { classified: firstStructural, field: payloadOrTarget(firstStructural.operation) };
+		violations.push({
+			classified: firstStructural,
+			field: payloadOrTarget(firstStructural.operation),
+		});
+		return earliestViolation(violations, analysis);
 	}
 
 	for (const classified of structural) {
 		if (!hasAllowlistedTokenGeometry(plan.fullText, classified)) {
-			return { classified, field: payloadOrTarget(classified.operation) };
+			violations.push({ classified, field: payloadOrTarget(classified.operation) });
 		}
 	}
 
 	const perRow = structural.some((classified) => classified.kind === 'per-row-replace');
 	if (perRow && !hasCompletePerRowReplacements(originalRows, structural)) {
-		return { classified: firstStructural, field: 'replacement' };
+		violations.push({ classified: firstStructural, field: 'replacement' });
 	}
 	for (const classified of structural) {
 		const violation = validateStructuralOperation(
@@ -318,7 +328,7 @@ function validateTableGroup(
 			originalHeader,
 		);
 		if (violation) {
-			return violation;
+			violations.push(violation);
 		}
 	}
 
@@ -326,9 +336,22 @@ function validateTableGroup(
 		!validateProjectedTable(composition.accepted, originalHeader) ||
 		!validateProjectedTable(composition.rejected, originalHeader)
 	) {
-		return { classified: firstStructural, field: payloadOrTarget(firstStructural.operation) };
+		violations.push({
+			classified: firstStructural,
+			field: payloadOrTarget(firstStructural.operation),
+		});
 	}
-	return undefined;
+	return earliestViolation(violations, analysis);
+}
+
+function earliestViolation(
+	violations: readonly OperationViolation[],
+	analysis: PlanAnalysis,
+): OperationViolation | undefined {
+	return violations.slice().sort((left, right) =>
+		(analysis.requestOrder.get(left.classified.operation) ?? 0) -
+		(analysis.requestOrder.get(right.classified.operation) ?? 0)
+	)[0];
 }
 
 function composeTable(

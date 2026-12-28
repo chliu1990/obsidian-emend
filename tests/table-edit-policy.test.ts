@@ -389,6 +389,38 @@ describe('structural table edit policy', () => {
 		});
 	});
 
+	it('validates safe-cell tables structurally when any candidate Operation is structural', () => {
+		const malformedSecond = '| X | Y |\n| --- | --- |\n| left |\n';
+		const fullText = `${TABLE}\n${malformedSecond}`;
+		const operations = [
+			insertOperation(fullText, TABLE.length, '| middle | added |\n'),
+			replaceOperation(fullText, 'left', 'west', 2),
+		];
+		expectTableViolation(fullText, operations, 2);
+	});
+
+	it('validates actual safe-cell row compositions in mixed structural groups', () => {
+		const comment = targetOperation(TABLE, 'two', {
+			operation: 2,
+			operationType: 'comment',
+			comment: 'benign',
+			compiledText: `two${createEmendCriticMarkupToken('comment', 'bad | pipe')}`,
+		});
+		const operations = [
+			insertOperation(TABLE, TABLE.length, '| middle | added |\n'),
+			comment,
+		];
+		expectTableViolation(TABLE, operations, 2, 'comment');
+	});
+
+	it('returns an earlier structural violation before a later safe-cell violation in one table', () => {
+		const operations = [
+			wholeReplaceOperation(TABLE, `${D2}\n`, '| --- | nope |\n'),
+			replaceOperation(TABLE, 'one', 'bad | pipe', 2),
+		];
+		expectTableViolation(TABLE, operations, 1, 'replacement');
+	});
+
 	it('defers invalid pending-token compositions to CriticMarkup validation', () => {
 		const fullText = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n';
 		const nested = replaceOperation(
