@@ -2243,6 +2243,28 @@ describe('SelectionEditRequestCoordinator', () => {
 		expect(snapshot.fullText).toContain(pending);
 	});
 
+	it('rejects invalid structure across a cross-boundary pending token without freshness or native writes', async () => {
+		const fullText = '| A | B |\n| --- | --- |\n| one | two |\n| {++pending | two |\n\n++} after';
+		const selectedText = '| one | two |\n';
+		const snapshot = makeSnapshot(fullText, selectedText);
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: selectedText,
+			replacement: '| first | second | extra |\n',
+		}]);
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({ code: 'table-structure-edit', operation: 1 });
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expectNoFreshnessOrWrite(adapter);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
 	it('applies an enclosing Selection edit outside the token and preserves its bytes', async () => {
 		const fullText = 'before a{++x++}b after';
 		const snapshot = makeSnapshot(fullText, fullText);

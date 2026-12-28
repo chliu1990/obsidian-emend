@@ -1251,6 +1251,38 @@ describe('Markdown structural edit safeguards', () => {
 			{ operation: 1, relatedOperation: 2, operationType: 'remove', field: 'target' },
 		));
 	});
+
+	it('rejects invalid table structure across a pre-existing cross-boundary token', () => {
+		const fullText = '| A | B |\n| --- | --- |\n| one | two |\n| {++pending | two |\n\n++} after';
+		const error = structuralError(() => prepare(fullText, [{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second | extra |\n',
+		}]));
+		expect(error).toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'replacement',
+		});
+	});
+
+	it('preserves a valid edit outside a cross-boundary token in accept and reject views', () => {
+		const pending = '{~~two~>two |\n\n~~}';
+		const fullText = `| A | B |\n| --- | --- |\n| one | two |\n| pending | ${pending} after`;
+		const preparation = prepare(fullText, [{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second |\n',
+		}]);
+		expect(preparation.changeCount).toBe(1);
+		expect(preparation.annotatedMarkdown).toContain(pending);
+		expect(toAcceptView(preparation.annotatedMarkdown)).toBe(
+			'| A | B |\n| --- | --- |\n| first | second |\n| pending | two |\n\n after',
+		);
+		expect(toRejectView(preparation.annotatedMarkdown)).toBe(
+			'| A | B |\n| --- | --- |\n| one | two |\n| pending | two after',
+		);
+	});
 });
 
 describe('conservative Markdown boundary safeguards', () => {

@@ -1402,6 +1402,29 @@ describe('EditRequestCoordinator', () => {
 		expect(context.sourceText).toBe(original);
 	});
 
+	it('rejects invalid structure across a cross-boundary pending token without reading or writing', async () => {
+		const sourceText = '| A | B |\n| --- | --- |\n| one | two |\n| {++pending | two |\n\n++} after';
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second | extra |\n',
+		}]);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({ code: 'table-structure-edit', operation: 1 });
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
 	it.each([
 		[
 			'minimized delimiter fragmentation',

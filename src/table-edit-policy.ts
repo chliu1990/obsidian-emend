@@ -273,9 +273,6 @@ function validateTableGroup(
 		return undefined;
 	}
 	const composition = composeTable(plan.fullText, table, group);
-	if (!composition) {
-		return undefined;
-	}
 	const structural = group.filter((candidate) => isStructural(candidate));
 	const firstStructural = structural[0] ?? first;
 	const violations: OperationViolation[] = [];
@@ -332,6 +329,9 @@ function validateTableGroup(
 		}
 	}
 
+	if (!composition) {
+		return earliestViolation(violations, analysis);
+	}
 	if (
 		!validateProjectedTable(composition.accepted, originalHeader) ||
 		!validateProjectedTable(composition.rejected, originalHeader)
@@ -360,6 +360,43 @@ function composeTable(
 	group: readonly ClassifiedTableOperation[],
 ): TableComposition | undefined {
 	const original = fullText.slice(table.start, table.end);
+	const composition = prepareTableComposition(original, annotateTable(original, table, group));
+	if (composition) {
+		return composition;
+	}
+
+	let tokens;
+	try {
+		tokens = parseCriticMarkup(fullText);
+	} catch {
+		return undefined;
+	}
+	const crossing = tokens.filter((token) =>
+		(token.start < table.end && token.end > table.end) ||
+		(token.start < table.start && token.end > table.start)
+	);
+	if (crossing.length === 0) {
+		return undefined;
+	}
+	let maskedOriginal = original;
+	for (const token of crossing) {
+		if (token.start < table.start || token.start >= table.end) {
+			continue;
+		}
+		const start = token.start - table.start;
+		maskedOriginal = `${maskedOriginal.slice(0, start)} ${maskedOriginal.slice(start + 1)}`;
+	}
+	return prepareTableComposition(
+		maskedOriginal,
+		annotateTable(maskedOriginal, table, group),
+	);
+}
+
+function annotateTable(
+	original: string,
+	table: MarkdownTable,
+	group: readonly ClassifiedTableOperation[],
+): string {
 	let annotated = original;
 	const ordered = group.slice().sort((left, right) =>
 		compiledOperationStart(right.operation) - compiledOperationStart(left.operation) ||
@@ -373,6 +410,13 @@ function composeTable(
 		const compiledText = operation.compiledText ?? fallbackCompiledText(classified, target);
 		annotated = `${annotated.slice(0, start)}${compiledText}${annotated.slice(end)}`;
 	}
+	return annotated;
+}
+
+function prepareTableComposition(
+	original: string,
+	annotated: string,
+): TableComposition | undefined {
 	try {
 		prepareCriticMarkupEdit(original, annotated);
 		return {
