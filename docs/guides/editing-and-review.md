@@ -25,9 +25,9 @@ Every new insertion, deletion, substitution, and comment that Emend emits carrie
 
 Emend has no competing diff, Apply, Accept, or Reject interface. Track Changes is the only CriticMarkup review surface. It is not bundled with Emend and is never installed automatically; follow the [installation requirements](../../INSTALLATION.md#requirements).
 
-Current prose edits and table text edits confined to one existing cell were exercised with separately installed Track Changes 2.3.0, including review cards and exact Accept/Reject byte resolution for bare and `author="Emend"` markup. This evidence does not expand what Emend may write: row, column, delimiter, and cross-cell Operations remain rejected.
+Current prose edits and minimized table text edits confined to one existing safe cell were exercised with separately installed upstream Track Changes 2.3.0, including review cards and exact Accept/Reject byte resolution for bare and `author="Emend"` markup. Structural row, column, delimiter, and cross-cell Operations are now guarded as described below.
 
-Enhanced structural review cards for possible future edits exist only in an unavailable local experiment; they are not part of released Track Changes 2.3.0 or Emend. Current structural Operations remain fail-closed. These checks do not establish universal presentation compatibility: raw markup can still appear in Source Mode, with the cursor inside markup, and in some host Live Preview or formatter cases. [Stage 61](../../devel_docs/61-track-changes-compatibility.md) records the compatibility evidence and limitations.
+Enhanced structural review cards require the separately installed `chliu1990/obsidian-track-changes` fork prerelease `2.4.0-emend.1`, the only verified companion for the exercised structural-card surface; see [companion installation](../../INSTALLATION.md#enhanced-structural-card-review). This does not establish structural compatibility with upstream Track Changes or any other version. Overall `presentationCompatible=false`: Source Mode shows raw markup, Live Preview can expose raw delimiters with the cursor inside markup and in the cross-cell host table widget with the cursor outside, and Reading was not accepted-equivalent for most observed cases. Per-row cards can require an adjacent/token-touching cursor position, formatter variants do not establish top-level host coverage, and no universal formatter normalization is claimed. [Stage 62](../../devel_docs/62-structural-table-operations.md) records current behavior and limitations; [Stage 61](../../devel_docs/61-track-changes-compatibility.md) retains historical fixture evidence.
 
 Chat needs no Track Changes because Chat has no note writer. Selection edits also preserve Obsidian's native undo, whether or not you review them first.
 
@@ -140,13 +140,26 @@ The model does not write arbitrary response text into your note. It returns Oper
 
 Provider errors, cancellation, stale sources, and write failures do not start that candidate-validation correction. No failure path applies a partial candidate.
 
+### Table Operations
+
+Emend supports insertions, removals, replacements, and comments wholly within one safe header or body cell, with minimized replacement ranges. It also supports these guarded structural forms:
+
+- insertion of one complete body row at a valid body boundary, deletion of one complete body row, or replacement of one complete header or body row;
+- replacement of the complete delimiter row;
+- column addition or deletion through one nonoverlapping whole-row replacement for **every** header, delimiter, and body row, producing one consistent accepted cell count;
+- replacement across at least one real cell separator on one header or body content line, excluding outer pipes and preserving the accepted cell count and outer-pipe identity.
+
+Every Operation still resolves an exact original anchor, and the complete candidate is atomic. Whole-table substitutions, partial rows, incomplete or mixed per-row column changes, malformed delimiters, changed containers or outer-pipe identity, and invalid row endings fail closed. For every candidate containing structural Operations, Emend validates the complete affected table's original, actual annotated, accepted, and rejected views before any write. Structural replacements use whole-target fixed-`Emend` markup; safe-cell replacements retain minimized ranges.
+
+Selection target confinement is unchanged. A Selection must contain every row required by a structural change: for example, a column addition or deletion fails if its header, delimiter, or any body row lies outside the captured Selection. Full-note supporting context does not permit those outside rows to change.
+
 If a nonempty Selection is strictly inside an existing pending tracked change and its changed candidate fails composed complete-note CriticMarkup validation, Emend instead shows:
 
 > This selection is inside a pending tracked change. Accept or reject that change in Track Changes first, then try again. No edits were applied.
 
 The initial provider request has already happened, but Emend skips only this impossible correction, its continuation and retry callback, and all edit freshness reads and writes. Other candidate-validation failures keep their correction round. Accept or reject the pending change in Track Changes, then make a fresh Selection and submit a new request. Selecting the whole pending change does not enable follow-up editing or pending-card merging. A source-valid response that changes nothing remains an ordinary `No changes were needed.` result, not this error.
 
-For technical details, see [Stage 37: Minimal edit ranges and guarded correction](../../devel_docs/37-minimal-edit-ranges.md), [Stage 38: Markdown edit safeguards](../../devel_docs/38-markdown-edit-safeguards.md), [Stage 51: 2.10 stabilization](../../devel_docs/51-2-10-stabilization.md), [Stage 56: Shared edit freshness](../../devel_docs/56-edit-freshness.md), and [Stage 59: Actionable in-token rejection](../../devel_docs/59-actionable-in-token-rejection.md).
+For technical details, see [Stage 37: Minimal edit ranges and guarded correction](../../devel_docs/37-minimal-edit-ranges.md), [Stage 38: Markdown edit safeguards](../../devel_docs/38-markdown-edit-safeguards.md), [Stage 51: 2.10 stabilization](../../devel_docs/51-2-10-stabilization.md), [Stage 56: Shared edit freshness](../../devel_docs/56-edit-freshness.md), [Stage 59: Actionable in-token rejection](../../devel_docs/59-actionable-in-token-rejection.md), [Stage 60: Emend authorship](../../devel_docs/60-emend-authorship.md), [Stage 61: Historical Track Changes compatibility](../../devel_docs/61-track-changes-compatibility.md), and [Stage 62: Structural table Operations](../../devel_docs/62-structural-table-operations.md).
 
 ## Review and undo
 

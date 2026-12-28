@@ -7,9 +7,9 @@ Emend is a desktop-only Obsidian plugin. Mobile Obsidian is not supported.
 - Desktop Obsidian **1.11.4 or newer**.
 - Node.js **24** and npm if building from source.
 - A DeepSeek, Kimi, or other OpenAI-compatible provider with an API key and available model. A local endpoint also works when it permits requests from Obsidian.
-- The separate **Track Changes** community plugin if you want to review Emend edits.
+- A separately installed **Track Changes** companion if you want to review Emend edits: the upstream community plugin for legacy prose/safe-cell review, or the declared fork prerelease for enhanced structural-card review.
 
-> **Separate review plugin:** Emend validates edits and writes CriticMarkup. The separate [Track Changes community plugin](https://github.com/philphilphil/obsidian-track-changes) visualizes that markup and supplies Accept/Reject controls. Chat does not require Track Changes. Emend does not bundle or automatically install other plugins.
+> **Separate review plugin:** Emend validates edits and writes CriticMarkup. A separate Track Changes plugin visualizes that markup and supplies Accept/Reject controls. Chat does not require Track Changes. Emend does not bundle or automatically install other plugins. Choose the companion for your edit review needs under [Install Track Changes for edit review](#install-track-changes-for-edit-review).
 
 Before installing BRAT or Track Changes, open **Settings → Community plugins** and turn off **Restricted mode** if it is enabled. Community plugins cannot be installed or enabled while Restricted mode is on.
 
@@ -98,9 +98,38 @@ your-vault/
 
 On Windows, create the same folder and copy the three files with Explorer. Do not put the files in a nested `emend/emend/` folder.
 
+## Install Track Changes for edit review
+
+Install only one Track Changes companion configuration. Emend neither bundles nor automatically installs either option.
+
+### Legacy prose and safe-cell review
+
+For prose edits and minimized edits within one safe table cell, open **Settings → Community plugins → Browse**, then install and enable the upstream [Track Changes community plugin](https://github.com/philphilphil/obsidian-track-changes). Released Track Changes 2.3.0 is the tested baseline for bare and `author="Emend"` markup on that surface. Upstream structural-card compatibility is not verified.
+
+### Enhanced structural-card review
+
+For the exercised structural row, per-row column, delimiter, and same-row cross-cell review cards, the only verified companion is `chliu1990/obsidian-track-changes` prerelease **`2.4.0-emend.1`**. Install it separately with BRAT:
+
+1. Under **Settings → Community plugins**, disable the official Track Changes copy first. The official plugin and this fork both use plugin ID `track-changes`; do not enable or run both.
+2. Open the BRAT settings and choose **Add beta plugin**.
+3. Enter the fork repository URL:
+
+   ```text
+   https://github.com/chliu1990/obsidian-track-changes
+   ```
+
+4. Select prerelease **`2.4.0-emend.1`**; do not substitute another version.
+5. Enable the fork's **Track Changes** plugin, then reload plugins or restart Obsidian.
+
+This declares no structural-card compatibility with upstream Track Changes, other fork versions, or later releases. BRAT manages the separately installed companion; Emend does not install or update it.
+
+Structural verification used Linux, official Obsidian 1.15.0, Xvfb/CDP, the default theme, synthetic notes, a loopback mock provider, and dummy credentials. Windows, macOS, mobile, other Obsidian or companion versions, non-default themes, physical input, screen readers, real providers or accounts, and paid calls were not exercised. Network observations do not cover unobserved native interfaces, and mock-DOM lifecycle checks do not establish physical host disconnect behavior.
+
+Overall `presentationCompatible=false`. Source Mode shows raw markup; Live Preview can expose raw delimiters with the cursor inside markup and in the cross-cell host table widget with the cursor outside; Reading was not accepted-equivalent for most observed cases. Per-row cards can require adjacent/token-touching cursor positions, and formatter variants do not establish universal or top-level host presentation. CRLF companion evidence is closed-file-only: open-editor CRLF divergence fails closed and preserves raw disk bytes. See [Editing and review](docs/guides/editing-and-review.md#emend-and-track-changes) for behavior and limitations.
+
 ## Enable Emend and prepare edit review
 
-1. If you will edit notes, open **Settings → Community plugins → Browse**. Install and enable the separate **Track Changes** plugin before enabling Emend. Skip this step if you will use only Chat.
+1. If you will edit notes, complete [Install Track Changes for edit review](#install-track-changes-for-edit-review) before enabling Emend. Skip this step if you will use only Chat.
 2. Select **Reload plugins** or restart Obsidian, then enable **Emend**.
 3. Open **Settings → Emend** and configure a provider as described in the [Quick Start](QUICK_START.md#2-configure-a-provider).
 
@@ -144,7 +173,7 @@ Saved conversations remain under `<Vault>/.obsidian/emend/`. Remove that directo
 - **Emend does not appear:** Confirm that `manifest.json` is directly inside `.obsidian/plugins/emend/`, the manifest ID is `emend`, and you reloaded plugins.
 - **Emend does not load:** Use desktop Obsidian 1.11.4 or newer and confirm that all three required files came from the same build.
 - **Emend still does not appear after extraction:** Check for an incorrect nested `emend/emend/` directory and move the complete inner `emend/` folder into `.obsidian/plugins/`.
-- **No review cards appear after an Edit:** Install and enable the separate Track Changes plugin, then review the note again. Chat never edits notes and does not produce review cards.
+- **No review cards appear after an Edit:** Install and enable the separate companion for your review surface under [Install Track Changes for edit review](#install-track-changes-for-edit-review), then review the note again. Structural cards require fork prerelease `2.4.0-emend.1`; keep the official copy disabled. Chat never edits notes and does not produce review cards.
 - **An update does not appear in Obsidian:** Confirm that BRAT updated the release or that the three manually copied files came from the new build. Reload plugins or restart Obsidian.
 
 For provider configuration, see the [settings reference](docs/guides/settings-reference.md#configure-a-provider). For Edit and review problems, see [Editing and review](docs/guides/editing-and-review.md). For research-specific behavior, see [Web research](docs/guides/web-research.md).
