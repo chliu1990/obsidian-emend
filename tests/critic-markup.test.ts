@@ -4,6 +4,7 @@ import {
 	createEmendCriticMarkupToken,
 	parseCriticMarkup,
 	prepareCriticMarkupEdit,
+	toAcceptView,
 	toRejectView,
 } from '../src/critic-markup';
 import type { EmendMarkupTokenType } from '../src/critic-markup';
@@ -133,6 +134,37 @@ describe('CriticMarkup reject view', () => {
 	it('preserves all ordinary text and newlines exactly', () => {
 		const text = '# Title\n\nKeep  spacing\tand trailing newlines.\n\n';
 		expect(toRejectView(text)).toBe(text);
+	});
+});
+
+describe('CriticMarkup accept view', () => {
+	it('projects exact accepted views without changing reject views', () => {
+		const fixtures = [
+			{
+				annotated: '| A | B |\n| --- | --- |\n{author="Emend"~~| one | two |\n~>| first | second |\n~~}',
+				accepted: '| A | B |\n| --- | --- |\n| first | second |\n',
+				rejected: '| A | B |\n| --- | --- |\n| one | two |\n',
+			},
+			{
+				annotated: '{author="Emend"~~| A | B |~>| A | B | C |~~}\n{author="Emend"~~| --- | --- |~>| --- | --- | --- |~~}\n{author="Emend"~~| one | two |\n~>| one | two | three |\n~~}',
+				accepted: '| A | B | C |\n| --- | --- | --- |\n| one | two | three |\n',
+				rejected: '| A | B |\n| --- | --- |\n| one | two |\n',
+			},
+			{
+				annotated: '| A | B |\n| --- | --- |\n| {author="Emend"~~one | two~>first | second~~} |\n',
+				accepted: '| A | B |\n| --- | --- |\n| first | second |\n',
+				rejected: '| A | B |\n| --- | --- |\n| one | two |\n',
+			},
+		];
+		for (const fixture of fixtures) {
+			expect(toAcceptView(fixture.annotated)).toBe(fixture.accepted);
+			expect(toRejectView(fixture.annotated)).toBe(fixture.rejected);
+		}
+
+		const mixed = 'a {++new++}{author="Emend"--old--}{>>note<<}{==important==}{~~before~>after~~}z';
+		expect(toAcceptView(mixed)).toBe('a newimportantafterz');
+		expect(toRejectView(mixed)).toBe('a oldimportantbeforez');
+		expect(() => toAcceptView('{++unclosed')).toThrow(/unclosed/i);
 	});
 });
 
