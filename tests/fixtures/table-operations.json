@@ -1,0 +1,95 @@
+{
+	"operationsByFixtureId": {
+		"table-cell-escaped-pipe-minimized": [
+			{
+				"type": "replace",
+				"target": "one \\| two",
+				"replacement": "first \\| second"
+			}
+		],
+		"table-row-insert-append": [
+			{
+				"type": "insert",
+				"anchor": "| one | two |\n",
+				"position": "after",
+				"text": "| middle | added |\n"
+			}
+		],
+		"table-row-insert-interior": [
+			{
+				"type": "insert",
+				"anchor": "| one | two |\n",
+				"position": "after",
+				"text": "| middle | added |\n"
+			}
+		],
+		"table-row-delete": [
+			{
+				"type": "remove",
+				"target": "| one | two |\n"
+			}
+		],
+		"table-row-replace": [
+			{
+				"type": "replace",
+				"target": "| one | two |\n",
+				"replacement": "| first | second |\n"
+			}
+		],
+		"table-column-add-per-row": [
+			{
+				"type": "replace",
+				"target": "| A | B |",
+				"replacement": "| A | B | C |"
+			},
+			{
+				"type": "replace",
+				"target": "| --- | --- |",
+				"replacement": "| --- | --- | --- |"
+			},
+			{
+				"type": "replace",
+				"target": "| one | two |\n",
+				"replacement": "| one | two | three |\n"
+			}
+		],
+		"table-column-delete-per-row": [
+			{
+				"type": "replace",
+				"target": "| A | B | C |",
+				"replacement": "| A | B |"
+			},
+			{
+				"type": "replace",
+				"target": "| --- | --- | --- |",
+				"replacement": "| --- | --- |"
+			},
+			{
+				"type": "replace",
+				"target": "| one | two | three |\n",
+				"replacement": "| one | two |\n"
+			}
+		],
+		"table-delimiter-replace": [
+			{
+				"type": "replace",
+				"target": "| --- | --- |\n",
+				"replacement": "| :--- | ---: |\n"
+			}
+		],
+		"table-cross-cell-replace": [
+			{
+				"type": "replace",
+				"target": "one | two",
+				"replacement": "first | second"
+			}
+		],
+		"table-crlf-row-replace": [
+			{
+				"type": "replace",
+				"target": "| one | two |\r\n",
+				"replacement": "| first | second |\r\n"
+			}
+		]
+	}
+}

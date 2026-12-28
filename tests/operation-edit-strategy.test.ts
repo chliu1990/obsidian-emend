@@ -991,6 +991,30 @@ describe('operation validation diagnostics', () => {
 			field: 'anchor',
 		});
 	});
+
+	it('preserves exact anchor, overlap, and Selection confinement diagnostics for structural rows', () => {
+		const repeated = '| A | B |\n| --- | --- |\n| one | two |\n| one | two |\n';
+		const row = '| one | two |\n';
+		expect(validationError(() => prepare(repeated, [
+			{ type: 'remove', target: row },
+		]))).toMatchObject({ code: 'ambiguous-target', matchCount: 2 });
+		expect(validationError(() => prepare(repeated, [
+			{ type: 'remove', target: row, occurrence: 3 },
+		]))).toMatchObject({ code: 'occurrence-out-of-range', occurrence: 3 });
+		const source = '| A | B |\n| --- | --- |\n| one | two |\n| keep | last |\n';
+		expect(validationError(() => prepare(source, [
+			{ type: 'replace', target: row, replacement: '| first | second |\n' },
+			{ type: 'remove', target: 'one' },
+		]))).toMatchObject({ code: 'overlapping-targets', operation: 1, relatedOperation: 2 });
+		expect(validationError(() => compileEditOperations(row, JSON.stringify([
+			{ type: 'replace', target: '| keep | last |\n', replacement: '| stay | final |\n' },
+		]), { fullText: source, from: source.indexOf(row), to: source.indexOf(row) + row.length })))
+			.toMatchObject({ code: 'missing-target' });
+		expect(validationError(() => prepare(source, [
+			{ type: 'replace', target: row, replacement: '| first | second |\n' },
+			{ type: 'insert', anchor: row, position: 'after', text: '| middle | added |\n' },
+		]))).toMatchObject({ code: 'ambiguous-insertion', operation: 2, relatedOperation: 1 });
+	});
 });
 
 describe('Markdown structural edit safeguards', () => {
@@ -1101,8 +1125,8 @@ describe('Markdown structural edit safeguards', () => {
 		]));
 		expect(error).toEqual(new EditResponseValidationError(
 			'table-structure-edit',
-			'Operation 1 changes table structure at line 1; edit only text within one existing header or body cell and preserve rows, columns, delimiter rows, and unescaped | separators. No edits were applied.',
-			{ operation: 1, operationType: 'replace', field: 'target', line: 1 },
+			'Operation 1 changes table structure at line 1; use complete row Operations, matching per-row column Operations, a complete delimiter-row replacement, a same-row cross-cell replacement, or text within one existing cell, and keep every original, annotated, accepted, and rejected table view valid. No edits were applied.',
+			{ operation: 1, operationType: 'replace', field: 'replacement', line: 1 },
 		));
 		expect(prepare(table, [
 			{ type: 'replace', target: 'Alpha', replacement: 'First' },
@@ -1146,7 +1170,7 @@ describe('Markdown structural edit safeguards', () => {
 		const error = structuralError(() => prepare(table, [operation]));
 		expect(error).toEqual(new EditResponseValidationError(
 			'table-structure-edit',
-			`Operation 1 changes table structure at line ${line}; edit only text within one existing header or body cell and preserve rows, columns, delimiter rows, and unescaped | separators. No edits were applied.`,
+			`Operation 1 changes table structure at line ${line}; use complete row Operations, matching per-row column Operations, a complete delimiter-row replacement, a same-row cross-cell replacement, or text within one existing cell, and keep every original, annotated, accepted, and rejected table view valid. No edits were applied.`,
 			{ operation: 1, operationType, field, line },
 		));
 		expect((error as Error).message).not.toContain('SOURCE SENTINEL');
@@ -1586,7 +1610,7 @@ describe('composed table edit candidates', () => {
 			{ type: 'replace', target: '\\|', replacement: `${'\\'.repeat(3)}|` },
 		]))).toEqual(new EditResponseValidationError(
 			'table-structure-edit',
-			'Operation 1 changes table structure at line 3; edit only text within one existing header or body cell and preserve rows, columns, delimiter rows, and unescaped | separators. No edits were applied.',
+			'Operation 1 changes table structure at line 3; use complete row Operations, matching per-row column Operations, a complete delimiter-row replacement, a same-row cross-cell replacement, or text within one existing cell, and keep every original, annotated, accepted, and rejected table view valid. No edits were applied.',
 			{ operation: 1, operationType: 'replace', field: 'replacement', line: 3 },
 		));
 	});
@@ -1674,7 +1698,10 @@ describe('edit strategy factory and prompts', () => {
 			expect(prompt).toContain('occurrence rather than broadening');
 			expect(prompt).toContain('Do not target or insert inside fenced code.');
 			expect(prompt).toContain('Inline code targets must include the complete backtick-delimited span.');
-			expect(prompt).toContain('Tables allow only text edits within one existing header or body cell; do not edit rows, columns, or delimiter rows, and do not insert newlines or unescaped | separators.');
+			expect(prompt).toContain('Tables allow text edits within one existing cell, complete body-row insert/remove and complete header/body-row replace, one complete delimiter-row replacement, same-row cross-cell replacement, and column changes only as separate whole-row replacements for every header, delimiter, and body row.');
+			expect(prompt).toContain('Do not replace a whole table.');
+			expect(prompt).toContain('Preserve exact line endings, containers, escaped pipes, and valid original, annotated, accepted, and rejected table structure.');
+			expect(prompt).toContain('Use whole-row substitutions for structural replacements and minimized replacements for safe cell text.');
 			expect(prompt).not.toContain('COMPLETE note with every requested change marked using CriticMarkup');
 			expect(prompt.indexOf('Review skill')).toBeLessThan(prompt.indexOf('Agent instructions'));
 			if (kind === 'selection') {

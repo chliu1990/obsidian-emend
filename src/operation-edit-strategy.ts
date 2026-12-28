@@ -20,6 +20,11 @@ import {
 } from './markdown-edit-guards';
 import { appendInstructions, HISTORY_PERMISSION_PROMPT } from './mode';
 import { createReplacementCompiler } from './replacement-diff';
+import {
+	getTableReplacementMode,
+	planTableEdits,
+	type TableEditPlan,
+} from './table-edit-policy';
 import type { EditOperation, InstructionPromptParts } from './types';
 
 const OPERATION_FIELDS: Record<EditOperation['type'], readonly string[]> = {
@@ -60,7 +65,7 @@ const SUMMARY_MAX_CHARACTERS = 2000;
 const RESPONSE_FIELD_KEYS = ['operations', 'summary'];
 
 const MINIMAL_TARGET_PROMPT = 'For every edit, use the smallest complete semantic target that contains the change. Put independent edits in separate nonoverlapping operations instead of broadening one target. Use insert for pure additions and remove for pure deletions. When text repeats, keep the target minimal and use occurrence rather than broadening the target.';
-const MARKDOWN_STRUCTURE_PROMPT = 'Do not target or insert inside fenced code. Inline code targets must include the complete backtick-delimited span. Tables allow only text edits within one existing header or body cell; do not edit rows, columns, or delimiter rows, and do not insert newlines or unescaped | separators.';
+const MARKDOWN_STRUCTURE_PROMPT = 'Do not target or insert inside fenced code. Inline code targets must include the complete backtick-delimited span. Tables allow text edits within one existing cell, complete body-row insert/remove and complete header/body-row replace, one complete delimiter-row replacement, same-row cross-cell replacement, and column changes only as separate whole-row replacements for every header, delimiter, and body row. Do not replace a whole table. Preserve exact line endings, containers, escaped pipes, and valid original, annotated, accepted, and rejected table structure. Use whole-row substitutions for structural replacements and minimized replacements for safe cell text.';
 
 const FULL_NOTE_PROMPT = `You are Emend, an AI editor for an Obsidian note. Return only JSON against the complete original note in one of two accepted forms: a bare JSON array of edit operations, or an envelope object {"summary":"optional short note","operations":[...]}. Do not return a rewritten document, prose, Markdown, or a code fence.
 The optional "summary" is a short note to the user about what changed and why. It is shown in chat and never written into the note.
@@ -148,6 +153,13 @@ function compileEditOperationsWithSummary(
 		resolveOperation(original, parseOperation(value, order), order),
 	);
 	validateRangeIsolation(resolved);
+	const context = sourceContext ?? {
+		fullText: original,
+		from: 0,
+		to: original.length,
+	};
+	const guardedOperations = createGuardedOperations(resolved, context);
+	const tablePlan = planTableEdits(context.fullText, guardedOperations);
 	const compileReplacement = createReplacementCompiler();
 
 	const changes: CompiledRange[] = resolved.map(({ operation, anchorRange, order }) => {
@@ -172,7 +184,13 @@ function compileEditOperationsWithSummary(
 			case 'replace':
 				return {
 					...anchorRange,
-					text: compileReplacement(operation.target, operation.replacement),
+					text: operation.target !== operation.replacement &&
+						getTableReplacementMode(tablePlan, order + 1) === 'whole-target'
+						? createEmendCriticMarkupToken(
+							'substitution',
+							`${operation.target}~>${operation.replacement}`,
+						)
+						: compileReplacement(operation.target, operation.replacement),
 					order,
 				};
 			case 'comment':
@@ -183,11 +201,10 @@ function compileEditOperationsWithSummary(
 				};
 		}
 	});
-	validateMarkdownStructure(resolved, sourceContext ?? {
-		fullText: original,
-		from: 0,
-		to: original.length,
-	}, changes);
+	for (const [index, operation] of guardedOperations.entries()) {
+		operation.compiledText = changes[index]?.text;
+	}
+	validateMarkdownStructure(context, guardedOperations, tablePlan);
 
 	const summaryItems = resolved
 		.filter(({ operation }) => !isUnchangedReplacement(operation))
@@ -297,18 +314,16 @@ function summaryItemFor({ operation, anchorRange }: ResolvedOperation): EditSumm
 	};
 }
 
-function validateMarkdownStructure(
+function createGuardedOperations(
 	resolved: readonly ResolvedOperation[],
 	sourceContext: EditSourceContext,
-	changes: readonly CompiledRange[],
-): void {
-	const operations: GuardedMarkdownOperation[] = resolved.map(({ operation, anchorRange, order }) => {
+): GuardedMarkdownOperation[] {
+	return resolved.map(({ operation, anchorRange, order }) => {
 		const base = {
 			operation: order + 1,
 			operationType: operation.type,
 			start: sourceContext.from + anchorRange.start,
 			end: sourceContext.from + anchorRange.end,
-			compiledText: changes[order]?.text,
 		};
 		switch (operation.type) {
 			case 'insert':
@@ -327,7 +342,14 @@ function validateMarkdownStructure(
 				return { ...base, comment: operation.comment };
 		}
 	});
-	const violation = findMarkdownEditViolation(sourceContext.fullText, operations) ??
+}
+
+function validateMarkdownStructure(
+	sourceContext: EditSourceContext,
+	operations: readonly GuardedMarkdownOperation[],
+	tablePlan: TableEditPlan,
+): void {
+	const violation = findMarkdownEditViolation(sourceContext.fullText, operations, tablePlan) ??
 		findPayloadStructureViolation(sourceContext.fullText, operations);
 	if (violation) {
 		throw markdownEditValidationError(violation);
@@ -354,7 +376,7 @@ function markdownEditValidationError(
 	}
 	return new EditResponseValidationError(
 		violation.code,
-		`Operation ${operation} changes table structure at line ${line}; edit only text within one existing header or body cell and preserve rows, columns, delimiter rows, and unescaped | separators. No edits were applied.`,
+		`Operation ${operation} changes table structure at line ${line}; use complete row Operations, matching per-row column Operations, a complete delimiter-row replacement, a same-row cross-cell replacement, or text within one existing cell, and keep every original, annotated, accepted, and rejected table view valid. No edits were applied.`,
 		details,
 	);
 }

@@ -193,7 +193,7 @@ describe('table edit guards', () => {
 		])).toBeUndefined();
 	});
 
-	it('uses the shared renderer for all four fallback table projections', () => {
+	it('uses the shared renderer for fallback original and annotated table projections', () => {
 		const renderer = vi.spyOn(criticMarkup, 'createEmendCriticMarkupToken');
 		const operations = [
 			insertionOperation(table, 'Alpha', 'after', { text: ' value' }),
@@ -207,8 +207,12 @@ describe('table edit guards', () => {
 		}
 		expect(renderer.mock.calls).toEqual([
 			['insertion', ' value'],
+			['insertion', ' value'],
+			['deletion', 'one'],
 			['deletion', 'one'],
 			['substitution', 'two~>Second'],
+			['substitution', 'two~>Second'],
+			['comment', 'Review'],
 			['comment', 'Review'],
 		]);
 	});
@@ -223,30 +227,77 @@ describe('table edit guards', () => {
 		])).toBeUndefined();
 	});
 
-	it('always rejects delimiter-row operations', () => {
-		const fullText = `Before\n${table}\nAfter`;
-		const delimiter = '| --- | :---: |';
+	it('permits only a complete valid delimiter-row replacement', () => {
+		const fullText = `Before\n${table}\n\nAfter`;
+		const delimiter = '| --- | :---: |\n';
+		expect(findMarkdownEditViolation(fullText, [
+			targetOperation(fullText, delimiter, {
+				operationType: 'replace',
+				replacement: '| :--- | ---: |\n',
+			}),
+		])).toBeUndefined();
 		for (const operation of [
 			targetOperation(fullText, delimiter),
+			targetOperation(fullText, delimiter.slice(0, -1), {
+				operationType: 'replace',
+				replacement: '| :--- | ---: |',
+			}),
 			targetOperation(fullText, '---', { operationType: 'replace', replacement: '::-' }),
 			targetOperation(fullText, ':---:', { operationType: 'comment', comment: 'Review' }),
 			insertionOperation(fullText, delimiter, 'after'),
 		]) {
-			expect(findMarkdownEditViolation(fullText, [operation])).toEqual({
+			expect(findMarkdownEditViolation(fullText, [operation])).toMatchObject({
 				code: 'table-structure-edit',
 				operation: 1,
 				operationType: operation.operationType,
-				field: operation.operationType === 'insert' ? 'anchor' : 'target',
-				line: 3,
+				line: operation.operationType === 'insert' ? 4 : 3,
 			});
 		}
+	});
+
+	it('accepts canonical complete rows, per-row columns, and same-row cross-cell replacements', () => {
+		const fullText = '| A | B |\n| --- | --- |\n| one | two |\n';
+		expect(findMarkdownEditViolation(fullText, [
+			targetOperation(fullText, '| one | two |\n', {
+				operationType: 'replace',
+				replacement: '| first | second |\n',
+			}),
+		])).toBeUndefined();
+		expect(findMarkdownEditViolation(fullText, [
+			insertionOperation(fullText, '| --- | --- |\n', 'after', { text: '| first | body |\n' }),
+		])).toBeUndefined();
+		expect(findMarkdownEditViolation(fullText, [
+			targetOperation(fullText, '| one | two |\n'),
+		])).toBeUndefined();
+		expect(findMarkdownEditViolation(fullText, [
+			targetOperation(fullText, 'one | two', {
+				operationType: 'replace',
+				replacement: 'first | second',
+			}),
+		])).toBeUndefined();
+		expect(findMarkdownEditViolation(fullText, [
+			targetOperation(fullText, '| A | B |', {
+				operationType: 'replace',
+				replacement: '| A | B | C |',
+			}),
+			targetOperation(fullText, '| --- | --- |', {
+				operation: 2,
+				operationType: 'replace',
+				replacement: '| --- | --- | --- |',
+			}),
+			targetOperation(fullText, '| one | two |\n', {
+				operation: 3,
+				operationType: 'replace',
+				replacement: '| one | two | three |\n',
+			}),
+		])).toBeUndefined();
 	});
 
 	it('rejects targets spanning cells, rows, and complete added or removed rows and columns', () => {
 		const row = '| Alpha | Beta |';
 		expect(findMarkdownEditViolation(table, [
 			targetOperation(table, 'Alpha | Beta', { operationType: 'replace', replacement: 'Alpha | New | Beta' }),
-		])).toMatchObject({ code: 'table-structure-edit', line: 1, field: 'target' });
+		])).toMatchObject({ code: 'table-structure-edit', line: 1, field: 'replacement' });
 		expect(findMarkdownEditViolation(table, [
 			targetOperation(table, row, { operationType: 'replace', replacement: '| Alpha | New | Beta |' }),
 		])).toMatchObject({ code: 'table-structure-edit', line: 1 });
@@ -454,6 +505,12 @@ describe('Markdown scanner review regressions', () => {
 			])).toMatchObject({ code: 'table-structure-edit', line: 1 });
 			expect(findMarkdownEditViolation(fullText, [
 				targetOperation(fullText, '| one | two |'),
+			])).toMatchObject({ code: 'table-structure-edit', line: 3 });
+			expect(findMarkdownEditViolation(fullText, [
+				targetOperation(fullText, 'one | two', {
+					operationType: 'replace',
+					replacement: 'first | second | third',
+				}),
 			])).toMatchObject({ code: 'table-structure-edit', line: 3 });
 			expect(findMarkdownEditViolation(fullText, [
 				targetOperation(fullText, 'Alpha', { operationType: 'replace', replacement: 'First' }),
@@ -728,18 +785,7 @@ describe('Markdown scanner lossless boundaries', () => {
 			operationType: 'replace',
 			replacement: `First${slashes}| Second`,
 		});
-		const violation = findMarkdownEditViolation(fullText, [operation]);
-		if (escaped) {
-			expect(violation).toBeUndefined();
-		} else {
-			expect(violation).toEqual({
-				code: 'table-structure-edit',
-				operation: 1,
-				operationType: 'replace',
-				field: 'target',
-				line: 1,
-			});
-		}
+		expect(findMarkdownEditViolation(fullText, [operation])).toBeUndefined();
 	});
 
 	it('combines escaped pipes, no outer pipes, and nested table containers', () => {
