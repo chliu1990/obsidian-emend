@@ -197,7 +197,7 @@ Fix round 2 first replaced raw-text matching with recursive inspection of parsed
 
 ## Review status, limitations, and exclusions
 
-Task 1 and Task 2 independent reviews are complete and clean as described above. Task 3 independent runtime/privacy review required the fix 1 metadata/summary corrections above, and fix 1 re-review required the fix 2 recursive parsed-string correction. Both rounds regenerated and re-audited the affected evidence without production changes; the raw-candidate/metadata wording finding remains fixed. Implementer self-review covers both fixes. **Independent re-review of the corrected recursive runtime/write/privacy evidence remains the controller's next step and is not claimed here.**
+Task 1 and Task 2 independent reviews are complete and clean as described above. Task 3 independent runtime/privacy review required the fix 1 metadata/summary corrections above, and fix 1 re-review required the fix 2 recursive parsed-string correction. Both rounds regenerated and re-audited the affected evidence without production changes; the raw-candidate/metadata wording finding remains fixed. Implementer self-review covers both fixes. **Task 3 independent recursive runtime/write/privacy re-review is complete and APPROVED.**
 
 The following limits remain explicit:
 
