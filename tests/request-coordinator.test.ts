@@ -1492,6 +1492,34 @@ describe('EditRequestCoordinator', () => {
 		expect(context.sourceText).toBe(sourceText);
 	});
 
+	it('rejects an invalid accepted row after pending per-row cards before the Full-note writer', async () => {
+		const sourceText = `${tableFixture('table-column-add-per-row').emendAnnotated}\nAfter`;
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last |\n',
+		}]);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'text',
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
 	it.each([
 		[
 			'minimized delimiter fragmentation',
@@ -1782,31 +1810,19 @@ describe('stale and aborted structural candidates', () => {
 			const onRetry = vi.fn();
 			if (timing === 'during freshness') {
 				let finishRead!: (text: string) => void;
-				let markReadStarted!: () => void;
-				let readBegan = false;
-				const readStarted = new Promise<void>((resolve) => {
-					markReadStarted = resolve;
-				});
-				writer.readCurrentText = vi.fn(() => {
-					readBegan = true;
-					markReadStarted();
-					return new Promise<string>((resolve) => {
-						finishRead = resolve;
-					});
-				});
+				writer.readCurrentText = vi.fn(() => new Promise<string>((resolve) => {
+					finishRead = resolve;
+				}));
 				const pending = coordinator.submit(makeEditSubmission({
 					context,
 					signal: controller.signal,
 					callbacks: { onReasoning: vi.fn(), onRetry },
 				}));
-				await Promise.race([readStarted, pending.catch(() => undefined)]);
-				if (!readBegan) {
-					await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-					return;
-				}
+				const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+				await vi.waitFor(() => expect(writer.readCurrentText).toHaveBeenCalledOnce());
 				controller.abort();
 				finishRead(fixture.original);
-				await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+				await rejection;
 			} else {
 				await expect(coordinator.submit(makeEditSubmission({
 					context,

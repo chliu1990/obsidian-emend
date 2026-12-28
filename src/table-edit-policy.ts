@@ -44,12 +44,47 @@ type TableOperationKind =
 	| 'cross-cell-replace'
 	| 'invalid';
 
+interface ProjectedOperationSource {
+	readonly fullText: string;
+	readonly lines: readonly MarkdownLine[];
+	readonly operation: GuardedMarkdownOperation;
+	readonly table: MarkdownTable;
+	readonly row?: MarkdownTableRow;
+}
+
 interface ClassifiedTableOperation {
 	readonly operation: GuardedMarkdownOperation;
 	readonly kind: TableOperationKind;
 	readonly table?: MarkdownTable;
 	readonly row?: MarkdownTableRow;
 	readonly field?: MarkdownEditViolation['field'];
+	readonly source?: ProjectedOperationSource;
+	readonly originalOperation?: GuardedMarkdownOperation;
+}
+
+interface ProjectionToken {
+	readonly start: number;
+	readonly end: number;
+	readonly rejectedLength: number;
+}
+
+interface ProjectionSegment {
+	readonly projectedStart: number;
+	readonly projectedEnd: number;
+	readonly rawStart: number;
+	readonly rawEnd: number;
+	readonly containerStart: number;
+	readonly containerEnd: number;
+}
+
+interface RejectedProjection {
+	readonly original: string;
+	readonly fullText: string;
+	readonly lines: readonly MarkdownLine[];
+	readonly tables: readonly MarkdownTable[];
+	readonly tokens: readonly ProjectionToken[];
+	readonly segments: readonly ProjectionSegment[];
+	readonly rawTables: Map<MarkdownTable, MarkdownTable>;
 }
 
 interface PlanAnalysis {
@@ -104,9 +139,13 @@ export function planTableEdits(
 	const classifications = new Map<GuardedMarkdownOperation, ClassifiedTableOperation>();
 	const groups = new Map<MarkdownTable, ClassifiedTableOperation[]>();
 	const requestOrder = new Map<GuardedMarkdownOperation, number>();
+	const rejected = operations.length > 0 ? createRejectedProjection(fullText) : undefined;
 
 	for (const [index, operation] of operations.entries()) {
-		const classified = classifyOperation(fullText, tables, scan.lines, operation);
+		let classified = classifyOperation(fullText, tables, scan.lines, operation);
+		if (classified.kind === 'outside' && rejected) {
+			classified = classifyRejectedOperation(rejected, operation) ?? classified;
+		}
 		classifications.set(operation, classified);
 		requestOrder.set(operation, index);
 		replacementModes.set(
@@ -187,6 +226,246 @@ function analyzeExistingPlan(plan: TableEditPlan): PlanAnalysis {
 	}
 	planAnalyses.set(plan, analysis);
 	return analysis;
+}
+
+function createRejectedProjection(fullText: string): RejectedProjection | undefined {
+	try {
+		const tokens = parseCriticMarkup(fullText);
+		const projectedTokens: ProjectionToken[] = [];
+		const segments: ProjectionSegment[] = [];
+		let rawCursor = 0;
+		let projectedCursor = 0;
+		const addSegment = (
+			rawStart: number,
+			rawEnd: number,
+			containerStart: number,
+			containerEnd: number,
+		) => {
+			if (rawEnd === rawStart) {
+				return;
+			}
+			const projectedEnd = projectedCursor + rawEnd - rawStart;
+			segments.push({
+				projectedStart: projectedCursor,
+				projectedEnd,
+				rawStart,
+				rawEnd,
+				containerStart,
+				containerEnd,
+			});
+			projectedCursor = projectedEnd;
+		};
+		for (const token of tokens) {
+			addSegment(rawCursor, token.start, rawCursor, token.start);
+			const rejected = toRejectView(token.raw);
+			projectedTokens.push({
+				start: token.start,
+				end: token.end,
+				rejectedLength: rejected.length,
+			});
+			if (rejected.length > 0) {
+				const contentOffset = token.raw.indexOf(token.content);
+				if (contentOffset < 0) {
+					return undefined;
+				}
+				addSegment(
+					token.start + contentOffset,
+					token.start + contentOffset + rejected.length,
+					token.start,
+					token.end,
+				);
+			}
+			rawCursor = token.end;
+		}
+		addSegment(rawCursor, fullText.length, rawCursor, fullText.length);
+		const rejectedText = toRejectView(fullText);
+		if (projectedCursor !== rejectedText.length) {
+			return undefined;
+		}
+		const scan = scanMarkdown(rejectedText);
+		const { tables } = scanMarkdownEditStructure(scan);
+		return {
+			original: fullText,
+			fullText: rejectedText,
+			lines: scan.lines,
+			tables,
+			tokens: projectedTokens,
+			segments,
+			rawTables: new Map(),
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+function classifyRejectedOperation(
+	projection: RejectedProjection,
+	operation: GuardedMarkdownOperation,
+): ClassifiedTableOperation | undefined {
+	const projectedOperation = projectOperation(projection, operation);
+	if (!projectedOperation) {
+		return undefined;
+	}
+	const classified = classifyOperation(
+		projection.fullText,
+		projection.tables,
+		projection.lines,
+		projectedOperation,
+	);
+	if (classified.kind === 'outside') {
+		return undefined;
+	}
+	const projectedTable = classified.table;
+	if (!projectedTable) {
+		return { operation, kind: 'invalid', field: defaultField(operation) };
+	}
+	const table = rawCompositionTable(projection, projectedTable);
+	if (!table) {
+		return { operation, kind: 'invalid', field: defaultField(operation) };
+	}
+	return {
+		...classified,
+		operation,
+		table,
+		source: {
+			fullText: projection.fullText,
+			lines: projection.lines,
+			operation: projectedOperation,
+			table: projectedTable,
+			...(classified.row ? { row: classified.row } : {}),
+		},
+	};
+}
+
+function projectOperation(
+	projection: RejectedProjection,
+	operation: GuardedMarkdownOperation,
+): GuardedMarkdownOperation | undefined {
+	const start = projectedOffset(projection, operation.start);
+	const end = projectedOffset(projection, operation.end);
+	const insertionPoint = operation.insertionPoint === undefined
+		? undefined
+		: projectedOffset(projection, operation.insertionPoint);
+	if (
+		start === undefined ||
+		end === undefined ||
+		(operation.insertionPoint !== undefined && insertionPoint === undefined) ||
+		projection.original.slice(operation.start, operation.end) !== projection.fullText.slice(start, end)
+	) {
+		return undefined;
+	}
+	return {
+		...operation,
+		start,
+		end,
+		...(insertionPoint === undefined ? {} : { insertionPoint }),
+	};
+}
+
+function projectedOffset(
+	projection: RejectedProjection,
+	offset: number,
+): number | undefined {
+	let removed = 0;
+	for (const token of projection.tokens) {
+		if (offset > token.start && offset < token.end) {
+			return undefined;
+		}
+		if (offset <= token.start) {
+			break;
+		}
+		removed += token.end - token.start - token.rejectedLength;
+	}
+	return offset - removed;
+}
+
+function rawCompositionTable(
+	projection: RejectedProjection,
+	table: MarkdownTable,
+): MarkdownTable | undefined {
+	const cached = projection.rawTables.get(table);
+	if (cached) {
+		return cached;
+	}
+	const start = rawOffset(projection, table.start);
+	const end = rawOffset(projection, table.end);
+	const header = rawCompositionRow(projection, table.header);
+	const delimiterStart = rawOffset(projection, table.delimiter.start);
+	const delimiterEnd = rawOffset(projection, table.delimiter.end);
+	const body = table.body.map((row) => rawCompositionRow(projection, row));
+	if (
+		start === undefined ||
+		end === undefined ||
+		!header ||
+		delimiterStart === undefined ||
+		delimiterEnd === undefined ||
+		body.some((row) => !row)
+	) {
+		return undefined;
+	}
+	const rawTable: MarkdownTable = {
+		...table,
+		start,
+		end,
+		header,
+		delimiter: {
+			...table.delimiter,
+			start: delimiterStart,
+			end: delimiterEnd,
+		},
+		body: body as MarkdownTableRow[],
+	};
+	projection.rawTables.set(table, rawTable);
+	return rawTable;
+}
+
+function rawCompositionRow(
+	projection: RejectedProjection,
+	row: MarkdownTableRow,
+): MarkdownTableRow | undefined {
+	const start = rawOffset(projection, row.start);
+	const end = rawOffset(projection, row.end);
+	const contentStart = rawOffset(projection, row.contentStart);
+	const contentEnd = rawOffset(projection, row.contentEnd);
+	const cells = row.cells.map((cell) => ({
+		start: rawOffset(projection, cell.start),
+		end: rawOffset(projection, cell.end),
+	}));
+	if (
+		start === undefined ||
+		end === undefined ||
+		contentStart === undefined ||
+		contentEnd === undefined ||
+		cells.some((cell) => cell.start === undefined || cell.end === undefined)
+	) {
+		return undefined;
+	}
+	return {
+		start,
+		end,
+		contentStart,
+		contentEnd,
+		cells: cells as MarkdownRange[],
+	};
+}
+
+function rawOffset(
+	projection: RejectedProjection,
+	offset: number,
+): number | undefined {
+	for (const segment of projection.segments) {
+		if (offset < segment.projectedStart || offset > segment.projectedEnd) {
+			continue;
+		}
+		if (offset === segment.projectedStart) {
+			return segment.containerStart;
+		}
+		if (offset === segment.projectedEnd) {
+			return segment.containerEnd;
+		}
+		return segment.rawStart + offset - segment.projectedStart;
+	}
+	return undefined;
 }
 
 function classifyOperation(
@@ -281,12 +560,21 @@ function validateTableGroup(
 	if (!firstIndependent) {
 		return undefined;
 	}
+	const validationGroup = independentGroup.map(projectedValidationOperation);
+	const validationFirst = validationGroup[0];
+	const validationTable = validationFirst?.table;
+	if (!validationFirst || !validationTable) {
+		return undefined;
+	}
+	const validationText = firstIndependent.source?.fullText ?? plan.fullText;
+	const validationLines = firstIndependent.source?.lines ?? analysis.lines;
 	const compositionOperations = withoutStrictlyNestedOperations(
 		plan.fullText,
 		[...analysis.classifications.values()],
 	).map((classified) => classified.operation);
 	const composition = composeTable(plan, table, compositionOperations);
 	const structural = independentGroup.filter((candidate) => isStructural(candidate));
+	const validationStructural = validationGroup.filter((candidate) => isStructural(candidate));
 	const firstStructural = structural[0] ?? firstIndependent;
 	const violations: OperationViolation[] = [];
 
@@ -299,7 +587,7 @@ function validateTableGroup(
 			violations.push({ classified, field: payloadField });
 		}
 	}
-	const safeRowViolation = validateSafeRows(plan.fullText, independentGroup);
+	const safeRowViolation = validateSafeRows(validationText, validationGroup);
 	if (safeRowViolation) {
 		violations.push(safeRowViolation);
 	}
@@ -309,9 +597,9 @@ function validateTableGroup(
 		return earliestViolation(violations, analysis);
 	}
 
-	const originalRows = getOriginalTableRows(analysis.lines, table);
-	const originalHeader = getRowProfile(plan.fullText, originalRows.header, analysis.lines);
-	if (!originalHeader || !validateOriginalTable(plan.fullText, analysis.lines, originalRows)) {
+	const originalRows = getOriginalTableRows(validationLines, validationTable);
+	const originalHeader = getRowProfile(validationText, originalRows.header, validationLines);
+	if (!originalHeader || !validateOriginalTable(validationText, validationLines, originalRows)) {
 		violations.push({
 			classified: firstStructural,
 			field: payloadOrTarget(firstStructural.operation),
@@ -319,19 +607,19 @@ function validateTableGroup(
 		return earliestViolation(violations, analysis);
 	}
 
-	for (const classified of structural) {
-		if (!hasAllowlistedTokenGeometry(plan.fullText, classified)) {
+	for (const classified of validationStructural) {
+		if (!hasAllowlistedTokenGeometry(validationText, classified)) {
 			violations.push({ classified, field: payloadOrTarget(classified.operation) });
 		}
 	}
 
 	const perRow = structural.some((classified) => classified.kind === 'per-row-replace');
-	if (perRow && !hasCompletePerRowReplacements(originalRows, structural)) {
+	if (perRow && !hasCompletePerRowReplacements(originalRows, validationStructural)) {
 		violations.push({ classified: firstStructural, field: 'replacement' });
 	}
-	for (const classified of structural) {
+	for (const classified of validationStructural) {
 		const violation = validateStructuralOperation(
-			plan.fullText,
+			validationText,
 			originalRows,
 			classified,
 			perRow,
@@ -371,11 +659,40 @@ function validateTableGroup(
 	return earliestViolation(violations, analysis);
 }
 
+function projectedValidationOperation(
+	classified: ClassifiedTableOperation,
+): ClassifiedTableOperation {
+	const source = classified.source;
+	if (!source) {
+		return classified;
+	}
+	return {
+		...classified,
+		originalOperation: classified.operation,
+		operation: {
+			...source.operation,
+			...(classified.operation.compiledText === undefined
+				? {}
+				: { compiledText: classified.operation.compiledText }),
+		},
+		table: source.table,
+		...(source.row ? { row: source.row } : {}),
+	};
+}
+
 function earliestViolation(
 	violations: readonly OperationViolation[],
 	analysis: PlanAnalysis,
 ): OperationViolation | undefined {
-	return violations.slice().sort((left, right) =>
+	return violations.map((violation) => ({
+		...violation,
+		classified: violation.classified.originalOperation
+			? {
+				...violation.classified,
+				operation: violation.classified.originalOperation,
+			}
+			: violation.classified,
+	})).sort((left, right) =>
 		(analysis.requestOrder.get(left.classified.operation) ?? 0) -
 		(analysis.requestOrder.get(right.classified.operation) ?? 0)
 	)[0];
@@ -716,7 +1033,7 @@ function validateRowInsertion(
 	}
 	const insertedProfile = profileForSingleRow(operation.text ?? '', inserted.line);
 	if (
-		insertedProfile.cellCount !== headerProfile.cellCount ||
+		(!classified.source && insertedProfile.cellCount !== headerProfile.cellCount) ||
 		!sameRowIdentity(insertedProfile, headerProfile)
 	) {
 		return { classified, field: 'text' };

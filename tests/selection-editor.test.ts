@@ -2289,6 +2289,32 @@ describe('SelectionEditRequestCoordinator', () => {
 		expect(snapshot.fullText).toBe(fullText);
 	});
 
+	it('rejects an invalid accepted row after pending per-row cards before native Selection writes', async () => {
+		const fullText = `${tableFixture('table-column-add-per-row').emendAnnotated}\nAfter`;
+		const snapshot = makeSnapshot(fullText, fullText);
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last |\n',
+		}]);
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'text',
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expectNoFreshnessOrWrite(adapter);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
 	it('applies an enclosing Selection edit outside the token and preserves its bytes', async () => {
 		const fullText = 'before a{++x++}b after';
 		const snapshot = makeSnapshot(fullText, fullText);
@@ -2375,30 +2401,18 @@ describe('stale and aborted structural Selection candidates', () => {
 			const onRetry = vi.fn();
 			if (timing === 'during freshness') {
 				let finishRead!: (text: string) => void;
-				let markReadStarted!: () => void;
-				let readBegan = false;
-				const readStarted = new Promise<void>((resolve) => {
-					markReadStarted = resolve;
-				});
-				adapter.readDiskText = vi.fn(() => {
-					readBegan = true;
-					markReadStarted();
-					return new Promise<string>((resolve) => {
-						finishRead = resolve;
-					});
-				});
+				adapter.readDiskText = vi.fn(() => new Promise<string>((resolve) => {
+					finishRead = resolve;
+				}));
 				const pending = coordinator.submit(makeSelectionSubmission(snapshot, {
 					signal: controller.signal,
 					callbacks: { onRetry },
 				}));
-				await Promise.race([readStarted, pending.catch(() => undefined)]);
-				if (!readBegan) {
-					await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
-					return;
-				}
+				const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+				await vi.waitFor(() => expect(adapter.readDiskText).toHaveBeenCalledOnce());
 				controller.abort();
 				finishRead(fixture.original);
-				await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+				await rejection;
 			} else {
 				await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
 					signal: controller.signal,

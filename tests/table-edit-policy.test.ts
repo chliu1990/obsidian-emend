@@ -21,6 +21,39 @@ const D3 = '| --- | --- | --- |';
 const R3 = '| one | two | three |';
 const TABLE3 = `${H3}\n${D3}\n${R3}\n`;
 
+interface PendingHiddenCase {
+	readonly label: string;
+	readonly pending: string;
+	readonly invalidText: string;
+	readonly validOperation:
+		| { readonly type: 'replace'; readonly target: string; readonly replacement: string }
+		| { readonly type: 'insert'; readonly text: string };
+}
+
+const pendingHeader = `${createEmendCriticMarkupToken('substitution', `${H2}\n~>| Alpha | Beta |\n`)}${D2}\n${R1}\n`;
+const pendingDelimiter = `${H2}\n${createEmendCriticMarkupToken('substitution', `${D2}\n~>| :--- | ---: |\n`)}${R1}\n`;
+const pendingPerRow = `${createEmendCriticMarkupToken('substitution', `${H2}~>${H3}`)}\n${createEmendCriticMarkupToken('substitution', `${D2}~>${D3}`)}\n${createEmendCriticMarkupToken('substitution', `${R1}\n~>${R3}\n`)}`;
+const pendingHiddenCases: readonly PendingHiddenCase[] = [
+	{
+		label: 'pending header row',
+		pending: `${pendingHeader}\nAfter`,
+		invalidText: '| keep | last | extra |\n',
+		validOperation: { type: 'replace', target: `${R1}\n`, replacement: '| first | second |\n' },
+	},
+	{
+		label: 'pending delimiter row',
+		pending: `${pendingDelimiter}\nAfter`,
+		invalidText: '| keep | last | extra |\n',
+		validOperation: { type: 'replace', target: `${R1}\n`, replacement: '| first | second |\n' },
+	},
+	{
+		label: 'pending per-row header and delimiter cards',
+		pending: `${pendingPerRow}\nAfter`,
+		invalidText: '| keep | last |\n',
+		validOperation: { type: 'insert', text: '| keep | last | added |\n' },
+	},
+];
+
 function targetOperation(
 	fullText: string,
 	target: string,
@@ -563,6 +596,25 @@ describe('structural table edit policy', () => {
 			replaceOperation(fullText, 'one', 'bad | pipe', 2),
 		];
 		expectTableViolation(fullText, operations, 1, 'replacement');
+	});
+
+	it.each(pendingHiddenCases)('rejects an invalid accepted row after a $label', ({
+		pending,
+		invalidText,
+	}) => {
+		expectTableViolation(pending, [
+			insertOperation(pending, pending.indexOf('\nAfter'), invalidText),
+		], 1, 'text');
+	});
+
+	it.each(pendingHiddenCases)('preserves a valid outside-token structural edit after a $label', (testCase) => {
+		const { pending, validOperation } = testCase;
+		const operation = validOperation.type === 'replace'
+			? wholeReplaceOperation(pending, validOperation.target, validOperation.replacement)
+			: insertOperation(pending, pending.indexOf('\nAfter'), validOperation.text);
+		const plan = planTableEdits(pending, [operation]);
+		expect(getTableReplacementMode(plan, 1)).toBe('whole-target');
+		expect(findTableEditViolation(plan)).toBeUndefined();
 	});
 
 	it('defers invalid pending-token compositions to CriticMarkup validation', () => {
