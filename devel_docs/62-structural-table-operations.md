@@ -1,0 +1,202 @@
+# Stage 62: Structural table Operations
+
+## Scope, ownership, and current verdict
+
+This stage records guarded structural table Operations, their exact compiler and writer behavior, and the real-Obsidian evidence gathered at production HEAD `951df4dc792073bc286195c90d3e4a247ec44050`. The PR09 series base is `ab87743674c0b80b180d4000f617fec91893310a`; Task 3 started at the production HEAD above and changed no production file. Stage 61 and the current ownership documents were not edited by this evidence task.
+
+The selected structural-card surface is supported only with the separately installed fork `chliu1990/obsidian-track-changes`, branch `feature/structural-review-previews`, prerelease `2.4.0-emend.1`, implementation commit `0b1a8804c9b69a1193417ed94bcc0abf68708384`, and release commit `dfefccbb7c373b6886bbd2965a132553f8946f4a`. Overall **`presentationCompatible=false`**. The passing card and byte matrix does not establish upstream compatibility, universal Live Preview or Reading behavior, open-editor CRLF success, or compatibility with any other companion version.
+
+| Evidence field | Observed value |
+| --- | --- |
+| Selected non-CRLF PR09 fixtures | 9 |
+| Actual Full-note/full-range Selection parity cases | 18, all passed |
+| Real Accept All/Reject All reset copies | 36, all exact |
+| Writer-derived structural cards / complete old/new sides | 14 / 28, all matched |
+| `structuralFailures` | `[]` |
+| Focused scenarios / assertions | 6 / 613, zero failed |
+| Inherited plus default scenarios / assertions | 106 / 2,547, zero failed |
+| Combined scenarios / assertions | 112 / 3,160, zero failed |
+| Combined request logs / validated PNGs | 171 / 435 |
+| Emend root and loaded `main.js` SHA-256 | `4fae44aa8493d6c93bcb02343a503d6e4b2221472e3f9300a51388d4a3f5c00b`; `loadedBundleMatchedRoot: true` in every green summary |
+| Overall presentation | `presentationCompatible: false` |
+
+## Exact module ownership and compilation rules
+
+- `src/table-edit-policy.ts` owns structural classification and planning, scanner-owned source geometry, allowlisted token geometry, actual compiled-byte checks, source-bound table identity, and original/annotated/accepted/rejected validation. Safe-cell edits retain minimized replacement behavior; structural row, delimiter, per-row column, and cross-cell replacements use whole-target fixed-`Emend` substitutions.
+- `src/critic-markup.ts` owns exact accept/reject projections, including `toAcceptView` beside `toRejectView`. Existing raw pending tokens remain byte-for-byte authoritative.
+- `src/operation-edit-strategy.ts` resolves exact original anchors atomically, attaches actual compiled strings before validation, emits structural Operations and public diagnostics, and preserves bounded private correction metadata.
+- `src/markdown-edit-guards.ts` delegates table policy to `findTableEditViolation` while retaining fence, inline-code, payload, and request-order guards.
+- `src/markdown-scanner.ts` remains the lossless line/container/pipe authority. Coordinators, freshness, writers, and the correction loop retain their existing ownership; Task 3 added no writer or review renderer.
+- `tests/fixtures/table-operations.json` owns exact Operations. `tests/fixtures/track-changes-compatibility.json` owns original, bare/Emend annotated, accepted, rejected, and change-count bytes. The ignored runtime harness and mock provider read both tracked catalogs directly rather than maintaining a divergent fixture copy.
+
+Supported geometry is deliberately narrow:
+
+| Class | Required behavior |
+| --- | --- |
+| Safe cell | Existing insert/remove/replace/comment behavior wholly within one header or body cell; no cell payload CR/LF or unescaped pipe. |
+| Complete-row insertion | Exactly one valid body row at a body boundary, after the delimiter, between rows, or at append, with the same container, outer-pipe identity, and exact required ending. |
+| Complete-row deletion/replacement | Exactly one complete body row for deletion; header or body replacement with consistent cell count, container, outer pipes, and ending. Header/delimiter deletion remains invalid. |
+| Delimiter replacement | One complete valid delimiter with the header's cell count and the same container and ending. |
+| Per-row column addition/deletion | One nonoverlapping whole-row replacement for every header, delimiter, and body row; accepted rows have one consistent new cell count. Header/delimiter content keeps its ending outside the token; body targets/replacements include their original ending when present. |
+| Cross-cell replacement | Target and replacement stay on one header/body content line, cross at least one real unescaped separator without including an outer pipe, and preserve accepted cell count and outer pipes. |
+
+Complete headers, after-delimiter insertion, blockquote-contained complete rows, no-outer-pipe complete rows, CRLF compiler fixtures, and EOF token boundaries have direct policy/compiler coverage. Whole-table substitutions, incomplete or mixed per-row changes, short/fused rows, malformed delimiters, changed containers, partial rows, invalid endings, and invalid actual compiled bytes fail closed.
+
+For every candidate containing structural Operations, the policy validates the complete affected-table original, actual annotated, accepted, and rejected compositions. It requires consistent cell counts, valid delimiters, stable container/block/outer-pipe identity, exact required row endings, and source-delimiter identity. Source-region and source-delimiter markers are validation-only and are removed before scanning; a missing, ambiguous, disappeared, or substituted source table fails closed. Strictly nested Selection inside a raw pending token remains terminal with `correctionEligible: false`; outside and cross-boundary candidates use actual whole-note token projections and cannot bypass independent checks.
+
+Anchor ambiguity, overlap, insertion conflict, out-of-target ranges, and additional-note-only anchors reject atomically. Candidate-validation failure receives one same-provider correction with bounded private diagnostics; provider, stale, abort, capacity, permission, and write failures receive none. Source-valid `[]` and unchanged replacements remain successful no-ops without freshness reads or writes. Full-note Edit alone uses guarded `vault.modify`; Selection uses only native `editor.replaceRange` at captured UTF-16 offsets after exact freshness. Both require exact disk, captured-editor, every-open-editor, active-target, permission, and abort checks immediately before writing.
+
+## Selected fixture mapping and real request/writer evidence
+
+The nine selected non-CRLF PR09 cases are exactly:
+
+1. `table-cell-escaped-pipe-minimized` — minimized safe-cell control, 2 changes.
+2. `table-row-insert-append` — complete-row insertion, 1 change.
+3. `table-row-insert-interior` — complete-row insertion, 1 change.
+4. `table-row-delete` — complete-row deletion, 1 change.
+5. `table-row-replace` — complete-row replacement, 1 change.
+6. `table-column-add-per-row` — three matching per-row replacements, 3 changes.
+7. `table-column-delete-per-row` — three matching per-row replacements, 3 changes.
+8. `table-delimiter-replace` — complete delimiter replacement, 1 change.
+9. `table-cross-cell-replace` — same-row cross-cell replacement, 1 change.
+
+Each executed through an actual loopback OpenAI-compatible SSE request in Full-note and full-range Selection modes. Every synthetic response was the exact closed Operations JSON from `table-operations.json`; every request advertised no tools and contained the exact original Full-note or Selection/Smart context. No credentials or authorization headers entered request logs.
+
+Every Full-note parity case made exactly one guarded write with exact `emendAnnotated` editor and disk bytes and zero native replacements. Every Selection parity case made exactly one native replacement at offsets `0..original.length`, with exact bytes and zero guarded writes. Each case then used separate annotated reset copies for actual `track-changes:accept-all-changes` and `track-changes:reject-all-changes`, completed the real confirmation control, and produced exact `accepted` and `rejected` editor/disk bytes. The 36 reset copies caused no additional Emend write.
+
+The focused successful-writer totals are **10 guarded writes and 13 native replacements**: nine Full-note parity writes plus one corrected Full-note write, and nine Selection parity replacements plus three narrower Unicode Selection replacements plus one corrected Selection replacement. Stale and no-op totals are zero writes.
+
+Evidence root: `test_vault/emend-selection-chat-verify/evidence-pr09-table-operations/`. Principal artifacts are `summary.json`, `logs/`, `markdown/`, `resolutions/`, `writer-derived-cards.json`, `structural-diagnostics.json`, `selection-native-undo.json`, `stale-abort-noop-crlf.json`, and `privacy-audit.json`.
+
+## Real cards, Accept All/Reject All, and native undo
+
+The nine writer-derived Full-note documents produced 14 actual structural cards. Every card's old root deep-matched an independently rendered complete all-rejected control, and every new root deep-matched the complete all-accepted control, including element hierarchy, attributes, and text. All 28 sides matched; `structuralFailures: []`. The per-row column cases each displayed three operable cards. Both resolve-all commands existed and remained operable for every reset copy, including both actions in both writer modes for the three-card cases.
+
+Three narrower Selection cases exercised append/interior insertion and cross-cell replacement with a Unicode prefix/suffix. Native replacement offsets and undo results were:
+
+| Fixture | Captured offsets | Observed native behavior |
+| --- | --- | --- |
+| `table-row-insert-append` | `20..58` | Undo restored the complete original; redo restored exact annotated bytes. |
+| `table-row-insert-interior` | `20..74` | Same complete-document restoration, preserving `café`, `值🙂`, decomposed `é`, and `Ω🙂`. |
+| `table-cross-cell-replace` | `20..58` | Same complete-document restoration with exact cross-cell markup. |
+
+An outside-Selection target made two invalid-candidate requests, zero writes, and left every byte unchanged. Actual captured documents, replacement calls, and undone/redone strings are preserved in `selection-native-undo.json`.
+
+## Atomic correction, privacy, stale, abort, no-op, and CRLF
+
+Valid-plus-malformed first candidates used a valid first-table row replacement and a malformed second-table header replacement. In both writer modes, the second same-provider request returned only the valid catalog Operations. Correction feedback identified `table-structure-edit`, Operation 2, `replace`, field `replacement`, line 5, without source/replacement/reasoning bytes. Exactly one final write produced the complete corrected document with no first-candidate bytes. Two malformed candidates made two requests and zero writes.
+
+Rejected raw candidates and bounded feedback occurred only in transient same-provider continuations and synthetic request logs. They were absent from ready/schema-3 saves, chat DOM, screenshots, concise results, and sanitized summaries. Rejected reasoning and response summaries were not added to mock-response logs. Request/source snapshots, rejected reasoning, and correction diagnostics remained out of persistence and sanitized artifacts. The final default-run `persisted-thread-audit.json` contained 15 schema-3 threads and 31 ready messages, all passing the inherited privacy checks.
+
+Fourteen structural stale/abort cases—disk divergence, captured-editor divergence, secondary-editor divergence, wrong target, held-read Stop, immediate Stop, and CRLF disk/LF editor in both modes—each made one request, no correction, and zero writes. CRLF cases returned the exact stale notice and preserved every raw CRLF disk byte. Four `[]`/unchanged structural no-op cases across both modes made no freshness read and no write.
+
+The scanner group also retained malformed cross-cell and list-contained even-backslash candidates as two-request/zero-write rejections with the exact current public structural diagnostic and `field: replacement`. Its CRLF control independently observed raw CRLF disk against the naturally LF-normalized Source editor before submission and failed closed with raw-byte preservation.
+
+## Source, Live Preview, Reading, and presentation limits
+
+The focused presentation scenario observed Source Mode, cursor-outside/inside Live Preview, and supplementary Reading for all 26 selected non-CRLF direct bare/Emend cases. It retained 24 structural cases, 34 cards, and 68 complete old/new comparisons with no structural failures.
+
+- Overall `presentationCompatible=false`.
+- `readingAcceptedEquivalent=false` for 22/26 cases; Reading was supplementary and does not compensate for card or Live Preview limitations.
+- `table-cell-escaped-pipe-minimized/bare` required the documented list-contained runtime variant; this is not top-level host presentation coverage.
+- Both cross-cell forms exposed raw delimiters in Obsidian's own Live Preview host table widget with the cursor outside.
+- Four per-row add/delete cases used adjacent/token-touching cursor fallback because no wholly outside-token cursor offset exists.
+- Multiline EOF tokens retain the selected ending inside the token payload; no universal formatter normalization is claimed.
+- Inherited CRLF companion evidence remains exactly four unique closed-file SourceEdit/PanelHost/`Vault.process` applications. It is not open-editor CRLF card or writer success.
+
+The runtime audit found separate Emend and companion manifests, all five actual review/cursor/resolve-all companion commands, `emendAcceptRejectCommands: []`, and `emendAcceptRejectButtons: []`. Together with the static source/bundle and separate-manifest audit, this supports the absence of an Emend review UI, bundling, and auto-installation.
+
+## Companion provenance and environment
+
+| Surface | Exact identity |
+| --- | --- |
+| Fork repository / branch | `chliu1990/obsidian-track-changes` / `feature/structural-review-previews` |
+| Prerelease | `2.4.0-emend.1` |
+| Implementation / release commit | `0b1a8804c9b69a1193417ed94bcc0abf68708384` / `dfefccbb7c373b6886bbd2965a132553f8946f4a` |
+| Release `manifest.json` SHA-256 | `8feaf71ee243b58e1f12689ee6ffd159bb1d409a3fd77b197cc3b642a040d8a2` |
+| Release `main.js` SHA-256 | `ef94ed22468fcd5527e3502d93b547f2baadb3257c2840e29b1428912182ac5d` |
+| Release `styles.css` SHA-256 | `054405ad2607ca8147f17d57a6bba476a9835ca4a5fd7052150b9c16f67b747d` |
+| Enabled isolated plugins | `emend`, `track-changes`; BRAT was absent and not required |
+
+Preflight checked the Obsidian and Xvfb executables before launch and verified release manifest ID/version and all three staged/loaded asset hashes directly. It did not require a companion source checkout or a current source-build harness hash. Historical PR08 source-build provenance is separate: implementation `0b1a8804c9b69a1193417ed94bcc0abf68708384`, old manifest version `2.4.0`, old manifest SHA-256 `f89b7d9731b5f1176c44ac39eaacb484fef135d203645f753908acfbd284b6a8`, and the same built `main.js` hash. Historical BRAT 2.2.0 installation evidence is cited only as installation evidence; its compact installed manifest hash was `9aded9df42021a5b247183e1730fe234fd80bfcd55553ef71acda90b8ccca901`. No fresh PR09 BRAT run occurred.
+
+Runtime used Linux `krypton`, kernel `6.12.122+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15)`, `x86_64`; official Obsidian `1.15.0` AppImage; isolated Xvfb `:101` at `1440x1000x24`; CDP `127.0.0.1:19224`; default Obsidian theme with default dark appearance; Node `v20.19.2`; and npm `9.2.0`. Input was trusted CDP-dispatched keyboard/events and DOM interaction. The only provider was `http://127.0.0.1:18766`, an OpenAI-compatible SSE loopback mock with a dummy SecretStorage credential and synthetic notes.
+
+## RED/GREEN, static gates, and runtime commands
+
+Task 1's initial `npx vitest run tests/table-edit-policy.test.ts tests/critic-markup.test.ts` failed for the missing policy module and `toAcceptView`; its focused GREEN was 145/145 before independent review. The review's three mixed-candidate findings were fixed with RED regressions and a final 303/303 covering run; the complete suite then passed 2,284/2,284. Independent Task 1 spec/quality review is clean.
+
+Task 2's integration RED command was:
+
+```bash
+npx vitest run tests/track-changes-compatibility.test.ts tests/markdown-edit-guards.test.ts tests/operation-edit-strategy.test.ts tests/request-coordinator.test.ts tests/selection-editor.test.ts
+```
+
+It produced 32 expected failures and 524 passing controls. Four subsequent review fix rounds reproduced cross-boundary pending tokens, actual review projections/strict nesting, source-region identity, and source-delimiter identity with RED totals 7/429, 5/443, 6/449, and 3/456 failures/passes respectively. Their covering GREEN totals were 436, 449, 455, and 459; the final broader focused run passed 600/600 and the inherited run 450/450. Task 2 spec/quality and write/security reviews are clean after those four rounds.
+
+The Task 3 local gate passed:
+
+```bash
+npm test       # 60 files, 2,343 tests
+npm run lint   # exit 0
+npm run build  # TypeScript and production esbuild, exit 0
+git diff --check
+```
+
+Dependencies and the lockfile were unchanged, so `npm ci` was omitted under the contributor gate's existing allowance.
+
+The intentional harness control ran before the focused suite:
+
+```bash
+EMEND_VERIFY_EVIDENCE_DIR="evidence-pr09-table-operations-failing-control" timeout --signal=TERM --kill-after=30s 300s node test_vault/emend-selection-chat-verify/verify.mjs --table-operations-failing-control
+```
+
+It exited **1**, with 0 passed scenarios, 1 intentional failure, and 0 assertions. Root/loaded bundle SHA-256 `40cd86e9c5e302be7b245ca775858b77dfc438e35e11a28cfd19d9ce61e55d2d` matched within that run. This is separate from product and green-runtime totals.
+
+The final focused gate was:
+
+```bash
+EMEND_VERIFY_EVIDENCE_DIR="evidence-pr09-table-operations" timeout --signal=TERM --kill-after=30s 1800s node test_vault/emend-selection-chat-verify/verify.mjs --table-operations
+```
+
+It exited 0 with 6/6 scenarios and 613 assertions. Earlier preserved harness-only RED runs identified fixture/setup and transport issues: 4 passed/2 failed/507 assertions for diagnostic attribution and wrong-target capture setup; 5/1/569 for an escaped-newline privacy probe; and 5/1/577 for a transient CDP `Promise was collected` before the outside-Selection request. No production defect was found or patched.
+
+Inherited commands used fresh direct-child evidence directories:
+
+```bash
+for group in track-changes-compatibility emend-authorship in-token-rejection stabilization modification-controller markdown-scanner edit-freshness edit-target-flow sessions; do
+	EMEND_VERIFY_EVIDENCE_DIR="evidence-pr09-${group}" timeout --signal=TERM --kill-after=30s 1800s node test_vault/emend-selection-chat-verify/verify.mjs "--${group}" || exit 1
+done
+EMEND_VERIFY_EVIDENCE_DIR="evidence-pr09-default" timeout --signal=TERM --kill-after=30s 1800s node test_vault/emend-selection-chat-verify/verify.mjs
+```
+
+| Group | Exit | Scenarios | Assertions |
+| --- | ---: | ---: | ---: |
+| `--track-changes-compatibility` | 0 | 8 / 0 failed | 857 |
+| `--emend-authorship` | 0 | 5 / 0 | 114 |
+| `--in-token-rejection` | 0 | 5 / 0 | 62 |
+| `--stabilization` | 0 | 6 / 0 | 55 |
+| `--modification-controller` | 0 | 6 / 0 | 73 |
+| `--markdown-scanner` | 0 | 10 / 0 | 319 |
+| `--edit-freshness` | 0 | 24 / 0 | 227 |
+| `--edit-target-flow` | 0 | 5 / 0 | 95 |
+| `--sessions` | 0 | 9 / 0 | 156 |
+| default | 0 | 28 / 0 | 589 |
+
+An intermediate inherited run exposed mock-response logging of rejected reasoning; that harness logging was removed and every affected group rerun from fresh evidence. Scanner expectations were updated to the exact new structural diagnostic/field, and its CRLF setup was aligned with the naturally LF-normalized Source editor. The final combined artifact audit checked all summaries, root/loaded identities, companion provenance, exact parity Operations, resolve-all bytes, actual old/new card roots, native undo documents, privacy, 171 request logs, and 435 PNG signatures.
+
+## Review status, limitations, and exclusions
+
+Task 1 and Task 2 independent reviews are complete and clean as described above. Task 3 received implementer self-review of the ignored harness, evidence artifacts, and this record. **Independent runtime/write/privacy evidence review remains the controller's next step and is not claimed here.**
+
+The following limits remain explicit:
+
+1. Linux official Obsidian 1.15.0 under Xvfb/CDP only; Windows, macOS, mobile, other Obsidian versions, and non-default themes were not exercised.
+2. Trusted CDP events were not physical OS-level input. Screen readers and assistive technology were not exercised.
+3. No real provider, account, credential, external provider call, or paid call was used. Network/privacy observations do not cover unobserved native interfaces.
+4. Overall presentation remains incompatible as detailed above; no universal Live Preview, Reading, formatter, cursor, or host-widget claim is made.
+5. CRLF companion evidence is closed-file-only; open-editor CRLF divergence fails closed and raw disk bytes are preserved.
+6. Companion mock-DOM lifecycle evidence does not establish unexercised physical host disconnect behavior.
+7. Only fork prerelease `2.4.0-emend.1` at the declared commits receives this scoped structural-card claim. Upstream and other-version compatibility remain unverified.
+
+Explicit exclusions are whole-table preference, PR10 list/blockquote Operations, PR11 pending-card merging, general fenced-code tracking, image input, Mermaid, new writers or Emend review UI, upstream compatibility, version bumps, tags, release work, merge/publication, and current ownership-document updates. Existing list/blockquote fixtures in the inherited presentation matrix are companion observations only; they do not enable PR10 Operations.
