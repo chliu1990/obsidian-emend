@@ -1390,6 +1390,22 @@ describe('Markdown structural edit safeguards', () => {
 		});
 	});
 
+	it('rejects source-table disappearance when a crossing region exposes an unrelated table', () => {
+		const original = '{~~A | B~>A B~~}\n--- | ---\none | two\nC | D\n{++--- | ---++}\nc | d {++\n\n++}';
+		expect(acceptWholeNote(original)).toBe('A B\n--- | ---\none | two\nC | D\n--- | ---\nc | d \n\n');
+		expect(toRejectView(original)).toBe('A | B\n--- | ---\none | two\nC | D\n\nc | d ');
+		const error = structuralError(() => prepare(original, [{
+			type: 'replace',
+			target: 'one | two\n',
+			replacement: 'first | second\n',
+		}]));
+		expect(error).toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'replacement',
+		});
+	});
+
 	it('retains an outside projection violation before a strictly nested Operation', () => {
 		const original = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n| keep | last |\n| pending | {~~two~>two |\n\n~~} after';
 		const error = structuralError(() => prepare(original, [

@@ -542,6 +542,20 @@ describe('structural table edit policy', () => {
 		expectTableViolation(fullText, operations, 1, 'replacement');
 	});
 
+	it('rejects source-table disappearance when a crossing region exposes an unrelated table', () => {
+		const fullText = '{~~A | B~>A B~~}\n--- | ---\none | two\nC | D\n{++--- | ---++}\nc | d {++\n\n++}';
+		expectTableViolation(fullText, [
+			wholeReplaceOperation(fullText, 'one | two\n', 'first | second\n'),
+		], 1, 'replacement');
+	});
+
+	it('allows direct header replacement while the source table remains in a crossing region', () => {
+		const fullText = 'A | B\n--- | ---\none | two\nC | D\n{++--- | ---++}\nc | d {++\n\n++}';
+		expect(findTableEditViolation(planTableEdits(fullText, [
+			wholeReplaceOperation(fullText, 'A | B\n', 'Alpha | Beta\n'),
+		]))).toBeUndefined();
+	});
+
 	it('retains an outside projection violation before a strictly nested Operation', () => {
 		const fullText = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n| keep | last |\n| pending | {~~two~>two |\n\n~~} after';
 		const operations = [

@@ -1465,6 +1465,33 @@ describe('EditRequestCoordinator', () => {
 		expect(context.sourceText).toBe(sourceText);
 	});
 
+	it('rejects source-table replacement across a crossing region before the Full-note writer', async () => {
+		const sourceText = '{~~A | B~>A B~~}\n--- | ---\none | two\nC | D\n{++--- | ---++}\nc | d {++\n\n++}';
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: 'one | two\n',
+			replacement: 'first | second\n',
+		}]);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'replacement',
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
 	it.each([
 		[
 			'minimized delimiter fragmentation',

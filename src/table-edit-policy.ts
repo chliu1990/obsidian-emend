@@ -66,6 +66,7 @@ interface TableComposition {
 	readonly rejected: string;
 	readonly startMarker: string;
 	readonly endMarker: string;
+	readonly delimiterMarker: string;
 	readonly containedEnd: boolean;
 }
 
@@ -350,6 +351,7 @@ function validateTableGroup(
 			originalHeader,
 			composition.startMarker,
 			composition.endMarker,
+			composition.delimiterMarker,
 			composition.containedEnd,
 		) ||
 		!validateProjectedTable(
@@ -357,6 +359,7 @@ function validateTableGroup(
 			originalHeader,
 			composition.startMarker,
 			composition.endMarker,
+			composition.delimiterMarker,
 			composition.containedEnd,
 		)
 	) {
@@ -436,9 +439,12 @@ function composeTable(
 	}
 	const startMarker = `${markerBase}_START`;
 	const endMarker = `${markerBase}_END`;
+	const delimiterMarker = `${markerBase}_DELIMITER`;
 	const annotatedStart = annotatedOffset(operations, regionStart, false, compiledTexts);
 	const annotatedEnd = annotatedOffset(operations, regionEnd, true, compiledTexts);
+	const annotatedDelimiter = annotatedOffset(operations, table.delimiter.start, false, compiledTexts);
 	let marked = `${annotated.slice(0, annotatedEnd)}${endMarker}${annotated.slice(annotatedEnd)}`;
+	marked = `${marked.slice(0, annotatedDelimiter)}${delimiterMarker}${marked.slice(annotatedDelimiter)}`;
 	marked = `${marked.slice(0, annotatedStart)}${startMarker}${marked.slice(annotatedStart)}`;
 	return prepareTableComposition(
 		plan.fullText,
@@ -446,6 +452,7 @@ function composeTable(
 		marked,
 		startMarker,
 		endMarker,
+		delimiterMarker,
 		regionEnd === table.end,
 	);
 }
@@ -494,6 +501,7 @@ function prepareTableComposition(
 	marked: string,
 	startMarker: string,
 	endMarker: string,
+	delimiterMarker: string,
 	containedEnd: boolean,
 ): TableComposition | undefined {
 	try {
@@ -505,6 +513,7 @@ function prepareTableComposition(
 			rejected: toRejectView(marked),
 			startMarker,
 			endMarker,
+			delimiterMarker,
 			containedEnd,
 		};
 	} catch {
@@ -801,28 +810,39 @@ function validateProjectedTable(
 	originalHeader: RowProfile,
 	startMarker: string,
 	endMarker: string,
+	delimiterMarker: string,
 	containedEnd: boolean,
 ): boolean {
 	const markerStart = text.indexOf(startMarker);
 	const markerEnd = text.indexOf(endMarker);
+	const markerDelimiter = text.indexOf(delimiterMarker);
 	if (
 		markerStart < 0 ||
-		markerEnd < markerStart + startMarker.length ||
+		markerDelimiter < markerStart + startMarker.length ||
+		markerEnd < markerDelimiter + delimiterMarker.length ||
 		markerStart !== text.lastIndexOf(startMarker) ||
-		markerEnd !== text.lastIndexOf(endMarker)
+		markerEnd !== text.lastIndexOf(endMarker) ||
+		markerDelimiter !== text.lastIndexOf(delimiterMarker)
 	) {
 		return false;
 	}
-	const unmarked = `${text.slice(0, markerStart)}${text.slice(markerStart + startMarker.length, markerEnd)}${text.slice(markerEnd + endMarker.length)}`;
+	const unmarked = `${text.slice(0, markerStart)}${text.slice(markerStart + startMarker.length, markerDelimiter)}${text.slice(markerDelimiter + delimiterMarker.length, markerEnd)}${text.slice(markerEnd + endMarker.length)}`;
 	const contentStart = markerStart;
-	const contentEnd = markerEnd - startMarker.length;
+	const contentEnd = markerEnd - startMarker.length - delimiterMarker.length;
+	const delimiterStart = markerDelimiter - startMarker.length;
 	const scan = scanMarkdown(unmarked);
 	const { tables } = scanMarkdownEditStructure(scan);
 	const candidates = tables.filter((table) =>
 		table.start >= contentStart && table.start < contentEnd
 	);
 	const table = candidates[0];
-	if (!table || candidates.length !== 1 || (containedEnd && table.end !== contentEnd)) {
+	if (
+		!table ||
+		candidates.length !== 1 ||
+		(containedEnd && table.end !== contentEnd) ||
+		delimiterStart < table.delimiter.start ||
+		delimiterStart >= table.delimiter.end
+	) {
 		return false;
 	}
 	const rows = getOriginalTableRows(scan.lines, table);
