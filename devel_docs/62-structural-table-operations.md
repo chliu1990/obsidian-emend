@@ -86,7 +86,7 @@ An outside-Selection target made two invalid-candidate requests, zero writes, an
 
 Valid-plus-malformed first candidates used a valid first-table row replacement and a malformed second-table header replacement. In both writer modes, the second same-provider request returned only the valid catalog Operations. Correction feedback identified `table-structure-edit`, Operation 2, `replace`, field `replacement`, line 5, without source/replacement/reasoning bytes. Exactly one final write produced the complete corrected document with no first-candidate bytes. Two malformed candidates made two requests and zero writes.
 
-Rejected raw candidates and bounded feedback occurred only in transient same-provider continuations and synthetic request logs. They were absent from ready/schema-3 saves, chat DOM, screenshots, concise results, and sanitized summaries. Rejected reasoning and response summaries were not added to mock-response logs. Request/source snapshots, rejected reasoning, and correction diagnostics remained out of persistence and sanitized artifacts. The final default-run `persisted-thread-audit.json` contained 15 schema-3 threads and 31 ready messages, all passing the inherited privacy checks.
+Rejected raw candidates and bounded feedback occurred only in transient same-provider continuations and synthetic request logs. Mock-response log entries contain only `content`; a rejected raw candidate envelope in that content may include rejected summary prose as part of the permitted raw candidate. Separate rejected `reasoning` or `summary` metadata fields are not added to mock-response logs. Private retry instructions, typed correction diagnostics, rejected reasoning/summary metadata, and request/source snapshots are prohibited from ready/schema-3 saves, chat DOM, screenshots, concise results, and every summary/artifact designated as sanitized. The final default-run `persisted-thread-audit.json` contained 15 schema-3 threads and 31 ready messages, all passing the inherited privacy checks.
 
 Fourteen structural stale/abort cases—disk divergence, captured-editor divergence, secondary-editor divergence, wrong target, held-read Stop, immediate Stop, and CRLF disk/LF editor in both modes—each made one request, no correction, and zero writes. CRLF cases returned the exact stale notice and preserved every raw CRLF disk byte. Four `[]`/unchanged structural no-op cases across both modes made no freshness read and no write.
 
@@ -185,9 +185,17 @@ EMEND_VERIFY_EVIDENCE_DIR="evidence-pr09-default" timeout --signal=TERM --kill-a
 
 An intermediate inherited run exposed mock-response logging of rejected reasoning; that harness logging was removed and every affected group rerun from fresh evidence. Scanner expectations were updated to the exact new structural diagnostic/field, and its CRLF setup was aligned with the naturally LF-normalized Source editor. The final combined artifact audit checked all summaries, root/loaded identities, companion provenance, exact parity Operations, resolve-all bytes, actual old/new card roots, native undo documents, privacy, 171 request logs, and 435 PNG signatures.
 
+Independent runtime/privacy review then required two related corrections: the scanner summary retained the private retry prefix/typed diagnostics, and this record incorrectly equated raw candidate summary prose with separate response metadata. The strengthened audit first exited 1 on `evidence-pr09-markdown-scanner/summary.json` with the exact retry-prefix pattern. The summary projection now retains only generic exact-check assertions, public concise diagnostics, request/writer counts, and `sourceUnchanged`; the actual group was rerun with:
+
+```bash
+EMEND_VERIFY_EVIDENCE_DIR="evidence-pr09-markdown-scanner" timeout --signal=TERM --kill-after=30s 1800s node test_vault/emend-selection-chat-verify/verify.mjs --markdown-scanner
+```
+
+The regenerated group passed 10/319 with an actually sanitized summary at evidence HEAD `4e64cab143edda79ce647d58c60e516bab55c786`; production files are identical to `951df4d` and its root/loaded bundle remains `4fae44aa`. The other green summaries remain at `951df4d`. The complete strengthened audit then passed all 11 green groups, 30 summaries/sanitized artifacts, 171 request logs, and 435 PNGs, including credential/auth-field, private-correction, rejected-metadata, persistence/DOM, and PNG checks. The earlier private-summary evidence remains ignored at `evidence-pr09-markdown-scanner-private-summary-red/`; no evidence JSON was hand-edited.
+
 ## Review status, limitations, and exclusions
 
-Task 1 and Task 2 independent reviews are complete and clean as described above. Task 3 received implementer self-review of the ignored harness, evidence artifacts, and this record. **Independent runtime/write/privacy evidence review remains the controller's next step and is not claimed here.**
+Task 1 and Task 2 independent reviews are complete and clean as described above. Task 3 independent runtime/privacy review returned CHANGES_REQUIRED for the two related Important findings above; fix round 1 regenerated and re-audited the affected evidence and corrected this record without production changes. Implementer self-review covers the fix. **Independent re-review of the corrected runtime/write/privacy evidence remains the controller's next step and is not claimed here.**
 
 The following limits remain explicit:
 
