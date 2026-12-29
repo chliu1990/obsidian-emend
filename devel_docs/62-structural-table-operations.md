@@ -293,3 +293,30 @@ The inherited/default groups retained their previous totals. Combined runtime ev
 The complete recursive artifact/privacy audit passed: **187 request logs, 436 validated PNGs, 31 sanitized surfaces (22 parsed JSON and 9 privacy screenshots), and 6,299 recursively parsed string values** with zero private correction/rejected-content violations. It explicitly checked both insertion-boundary records in each writer mode, all pending records, writer counts, companion assets, enabled plugins, request-log credential/header exclusions, and root/loaded identity.
 
 All limitations and exclusions in the preceding sections remain unchanged. This boundary fix adds no upstream, presentation, CRLF, PR10, PR11, platform, input, accessibility, or real-provider claim. Another independent scoped review remains controller-owned.
+
+
+## Final block fix: distinguish continuation rows from block content
+
+Production commit `463b4197d63325c80e7ac1b82b3020940ee5c37d` limits the zero-length insertion END override to valid table-row continuations. Root and loaded bundle SHA-256 is `b9ed99867d6e45ac3c3bdca88dd7ffee5eb8c4286276f06d6d7df3a5b92e6cf3`. Only `src/table-edit-policy.ts` and focused tests changed; writer, coordinator, freshness, scanner, correction-loop, and pending-card behavior remain unchanged.
+
+### Root cause and RED/GREEN
+
+The exact source had same-width header/delimiter substitutions, an ordinary body row, and pending insertion `# Heading\n`. Accepted and rejected tables were valid, with the heading only in accepted. Independent whole-row replacement incorrectly returned `table-structure-edit` because the END override included the heading token and required accepted table containment through that token (`task-5-final-block-reproduction.log`).
+
+The final pre-production run had **6 failures and 481 passing controls (487 total)**: heading, blank-line paragraph, and both writer row replacements. Existing three-column row append and invalid-width append controls remained in the suite. A separate old-override mutation run confirmed the blank-line paragraph case failed at both policy and compiler boundaries. A direct delimiter probe without pending header/delimiter cards formed an invalid raw fused table and was not used as valid evidence.
+
+Projection tokens now retain payload content. Table END inverse mapping accepts the source table as optional context and expands through a zero-length insertion only when its payload is one valid continuation row: same container/block/outer-pipe identity, exact required ending, and real table-row syntax. Multi-line/block payloads, headings, and blank-line paragraphs leave END at insertion raw START. Accepted/rejected cell-count consistency remains enforced by actual projection validation. START and every nonzero segment are unchanged, and non-table END ranges do not use the override.
+
+The covering run passed **487/487**, broader focused **628/628**, inherited **450/450**, and complete suite **60 files / 2,371 tests**. `npm run lint`, `npm run build`, and `git diff --check` exited 0.
+
+### Final-block runtime and audit evidence
+
+All 11 green groups used fresh `evidence-pr09-final-block-*` directories with HEAD `463b4197d63325c80e7ac1b82b3020940ee5c37d`, matching root/loaded bundle `b9ed99867d6e45ac3c3bdca88dd7ffee5eb8c4286276f06d6d7df3a5b92e6cf3`, and `loadedBundleMatchedRoot: true`.
+
+The focused group passed **8 scenarios / 767 assertions**. `pending-block-content-validation` contributed **25 assertions**: heading and blank-line paragraph insertions each preserved exact pending bytes and canonical independent row replacement in both writer modes. Eight invalid pending cases retained two requests/one correction/zero freshness/zero writes; twelve valid pending cases made one exact write, including the prior three-column append and four block-content cases. Focused successful-writer totals are **16 guarded and 19 native**, with stale/no-op totals zero.
+
+Inherited/default groups retained their totals. Combined runtime evidence is **11 groups, 114 scenarios, and 3,314 assertions**, all passing. The intentional failing control exited **1** with 0 passed scenarios, 1 intentional failure, and 0 assertions, with matching head and bundle identity.
+
+The complete recursive audit passed: **191 request logs, 437 validated PNGs, 32 sanitized surfaces (23 parsed JSON and 9 privacy screenshots), and 6,336 recursively parsed string values** with zero private correction/rejected-content violations. It explicitly checked both heading and both paragraph records, every prior pending record, writer counts, companion assets, enabled plugins, request-log credential/header exclusions, and root/loaded identity.
+
+All prior limitations and exclusions remain unchanged. This distinction adds no upstream, presentation, CRLF, PR10, PR11, platform, input, accessibility, or real-provider claim. Another independent scoped review remains controller-owned.
