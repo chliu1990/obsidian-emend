@@ -320,3 +320,32 @@ Inherited/default groups retained their totals. Combined runtime evidence is **1
 The complete recursive audit passed: **191 request logs, 437 validated PNGs, 32 sanitized surfaces (23 parsed JSON and 9 privacy screenshots), and 6,336 recursively parsed string values** with zero private correction/rejected-content violations. It explicitly checked both heading and both paragraph records, every prior pending record, writer counts, companion assets, enabled plugins, request-log credential/header exclusions, and root/loaded identity.
 
 All prior limitations and exclusions remain unchanged. This distinction adds no upstream, presentation, CRLF, PR10, PR11, platform, input, accessibility, or real-provider claim. Another independent scoped review remains controller-owned.
+
+
+## Final adjacent fix: stop at the first non-row insertion
+
+Production commit `ef786c48f36090ac286a9fc8d7a06580563ffacd` makes adjacent zero-length insertion handling ordered. Root and loaded bundle SHA-256 is `593c816c18691e1b810bceb5985f4f1c90d313e9393a6a234bc0deef2634ece1`. Only `src/table-edit-policy.ts` and focused tests changed; writer, coordinator, freshness, scanner, correction-loop, and pending-card behavior remain unchanged.
+
+### Root cause and RED/GREEN
+
+The exact source had same-width header/delimiter substitutions, an ordinary body row, then adjacent pending `# Heading\n` and `| outside | row |\n`. Accepted and rejected original tables were valid; accepted had both block payloads after the table. Independent whole-row replacement rejected because the loop evaluated every insertion at the projected offset independently and retained the later row's raw END, thereby including the earlier heading (`task-5-final-adjacent-reproduction.log`).
+
+Before production edits, policy, compiler, Full-note, and Selection regressions recorded **6 failures and 489 passing controls (495 total)**. Block-then-row and block-then-wider-row failed; row-then-block passed as a characterization control. The wider row also proved that source-table width does not make a post-block row part of the table.
+
+The scan now walks raw-ordered adjacent zero-length insertions, retains each valid continuation-row END, and breaks at the first non-row insertion. No later row can override that boundary. Row-then-block retains the row only; block-then-row retains neither. START, comments, nonzero segments, single row/block cases, the previous zero-length row append, and invalid-width rejection remain unchanged.
+
+The covering run passed **495/495**, broader focused **636/636**, inherited **450/450**, and complete suite **60 files / 2,379 tests**. `npm run lint`, `npm run build`, and `git diff --check` exited 0.
+
+### Final-adjacent runtime and audit evidence
+
+All 11 green groups used fresh `evidence-pr09-final-adjacent-*` directories with HEAD `ef786c48f36090ac286a9fc8d7a06580563ffacd`, matching root/loaded bundle `593c816c18691e1b810bceb5985f4f1c90d313e9393a6a234bc0deef2634ece1`, and `loadedBundleMatchedRoot: true`.
+
+The focused group passed **9 scenarios / 804 assertions**. `pending-adjacent-insertion-validation` contributed **37 assertions** across heading→row, row→heading, and heading→wider-row in both writer modes, with exact pending bytes and canonical whole-row substitution. Eight invalid pending cases retained two requests/one correction/zero freshness/zero writes; eighteen valid pending cases made one exact write. Focused successful-writer totals are **19 guarded and 22 native**, with stale/no-op totals zero.
+
+Inherited/default groups retained their totals. Combined runtime evidence is **11 groups, 115 scenarios, and 3,351 assertions**, all passing. The intentional failing control exited **1** with 0 passed scenarios, 1 intentional failure, and 0 assertions, with matching head and bundle identity.
+
+The complete recursive audit passed: **197 request logs, 438 validated PNGs, 33 sanitized surfaces (24 parsed JSON and 9 privacy screenshots), and 6,389 recursively parsed string values** with zero private correction/rejected-content violations. It explicitly checked all three adjacent sequences in both writer modes, all prior pending records, writer counts, companion assets, enabled plugins, request-log credential/header exclusions, and root/loaded identity.
+
+The first compatibility attempt is preserved as `evidence-pr09-final-adjacent-track-changes-compatibility-red-1`: CDP `Promise was collected` prevented the two bare safe-cell cards and caused 6 passed/2 failed scenarios with 766 assertions. The unchanged retry passed 8/857, and every other inherited/default group passed. An initial focused audit expectation also overcounted each new writer case twice; it was corrected to the actual 19/22 totals before the complete audit passed.
+
+All prior limitations and exclusions remain unchanged. This ordered scan adds no upstream, presentation, CRLF, PR10, PR11, platform, input, accessibility, or real-provider claim. Another independent scoped review remains controller-owned.
