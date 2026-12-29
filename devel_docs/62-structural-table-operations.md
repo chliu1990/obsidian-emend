@@ -266,3 +266,30 @@ The complete recursive artifact/privacy audit passed all 11 green groups: **183 
 Three focused attempts preserved as `evidence-pr09-final-fix-table-operations-red-{1,2,3}` encountered the known CDP `Promise was collected` transport flake at different older parity/presentation points. The first also contained the corrected harness-only object-versus-array response assertion; the product had already returned the required two-request table rejection. The second completed all 97 new pending assertions, and the third completed parity and all new assertions before the transport error. The unchanged fourth complete run passed 7/710. These attempts are harness transport/setup evidence, not product compatibility failures or silently discarded results.
 
 All environment, presentation, CRLF, companion-version, input, accessibility, and real-provider limitations in the preceding sections remain unchanged. This fix adds no upstream, universal Live Preview/Reading, open-editor CRLF, PR10, PR11, or real-provider claim. Exactly one scoped final re-review remains controller-owned.
+
+
+## Final boundary fix: zero-length rejected insertion END
+
+Production commit `71548dcb8da425a52e4aa8a76b583fdabc3e834e` addresses the scoped re-review's valid outside-token append regression. Root and loaded bundle SHA-256 is `c056bf7f57ff033ef20c6809a7282c4ae36622501ddfa50fa76336a4c707e943`. The change is limited to `src/table-edit-policy.ts` and its tests; no coordinator, writer, freshness, scanner, correction-loop, or pending-card feature changed.
+
+### Root cause, RED/GREEN, and implementation
+
+The exact pending source contained per-row substitutions followed by insertion `| added | row | three |\n` and suffix `\nAfter`. Raw tables were absent, while accepted and rejected tables were valid. A further valid three-column insertion before `\nAfter` incorrectly returned `table-structure-edit` (`task-5-final-boundary-reproduction.log`). The insertion token has no rejected-view segment, so inverse mapping of the rejected table END selected the preceding segment's `containerEnd`—the insertion token's raw START—and excluded the pending row from composition.
+
+Before production changes, direct policy, real-compiler, Full-note, and Selection regressions produced **4 failures and 477 passing controls (481 total)**. Only the valid appends failed. Invalid-width controls at the same boundary already rejected with two requests, one correction, no freshness reads/writes, and unchanged source.
+
+Projection tokens now retain their projected start and insertion kind. Inverse mapping takes an explicit START/END direction. For an END offset, each zero-length rejected insertion at that boundary maps to its raw token END, with the last such token winning at a shared boundary. START behavior, comment handling, and every nonzero segment remain unchanged. Raw table, row, content, delimiter, and cell ranges pass their natural direction.
+
+The covering run passed **481/481**, broader focused **622/622**, inherited **450/450**, and the complete suite **60 files / 2,365 tests**. `npm run lint`, `npm run build`, and `git diff --check` exited 0.
+
+### Final-boundary runtime and artifact evidence
+
+All 11 green groups used fresh `evidence-pr09-final-boundary-*` directories and production HEAD `71548dcb8da425a52e4aa8a76b583fdabc3e834e`, with matching root/loaded bundle `c056bf7f57ff033ef20c6809a7282c4ae36622501ddfa50fa76336a4c707e943` and `loadedBundleMatchedRoot: true`.
+
+The focused group passed **7 scenarios / 742 assertions**, including **129 pending-card assertions**. Eight invalid pending cases made two requests and one correction with zero freshness reads/writes; eight valid counterparts made one exact canonical write. Two of each exercised the zero-length insertion boundary in Full-note and Selection. Focused successful-writer totals are **14 guarded writes and 17 native replacements**; stale/no-op totals remain zero.
+
+The inherited/default groups retained their previous totals. Combined runtime evidence is **11 groups, 113 scenarios, and 3,289 assertions**, all passing. The intentional failing control exited **1** with 0 passed scenarios, 1 intentional failure, and 0 assertions, with matching head and bundle identity.
+
+The complete recursive artifact/privacy audit passed: **187 request logs, 436 validated PNGs, 31 sanitized surfaces (22 parsed JSON and 9 privacy screenshots), and 6,299 recursively parsed string values** with zero private correction/rejected-content violations. It explicitly checked both insertion-boundary records in each writer mode, all pending records, writer counts, companion assets, enabled plugins, request-log credential/header exclusions, and root/loaded identity.
+
+All limitations and exclusions in the preceding sections remain unchanged. This boundary fix adds no upstream, presentation, CRLF, PR10, PR11, platform, input, accessibility, or real-provider claim. Another independent scoped review remains controller-owned.
