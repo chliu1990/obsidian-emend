@@ -1,8 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { TFile, type MarkdownView } from 'obsidian';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { AdditionalNoteSnapshot } from '../src/additional-notes-context';
 import { ContextCapacityError, accountRequestCharacters } from '../src/context-accounting';
-import { prepareCriticMarkupEdit } from '../src/critic-markup';
+import {
+	prepareCriticMarkupEdit,
+	toAcceptView,
+	toRejectView,
+} from '../src/critic-markup';
 import type { EditPreparation } from '../src/edit-strategy';
 import { EditResponseValidationError, EditSourceValidationError } from '../src/edit-validation';
 import { operationEditStrategy } from '../src/operation-edit-strategy';
@@ -64,6 +69,23 @@ const validCapacityProvider: ProviderConfig = {
 	outputReserveTokens: 8000,
 	contextCapacityInvalid: false,
 };
+
+const { operationsByFixtureId } = JSON.parse(readFileSync(
+	new URL('./fixtures/table-operations.json', import.meta.url),
+	'utf8',
+)) as { operationsByFixtureId: Record<string, unknown[]> };
+const tableFixtures = (JSON.parse(readFileSync(
+	new URL('./fixtures/track-changes-compatibility.json', import.meta.url),
+	'utf8',
+)) as { fixtures: Array<{ id: string; original: string; emendAnnotated: string }> }).fixtures;
+
+function tableFixture(id: string) {
+	const fixture = tableFixtures.find((candidate) => candidate.id === id);
+	if (!fixture) {
+		throw new Error(`Missing table fixture ${id}.`);
+	}
+	return fixture;
+}
 
 function capacityProviderForTokens(tokens: number, slack = 1): ProviderConfig {
 	const outputReserveTokens = 1000;
@@ -1077,6 +1099,53 @@ describe('SelectionEditRequestCoordinator', () => {
 			snapshot.from,
 			snapshot.to,
 		);
+	});
+
+	it('writes identical structural bytes through Full-note and full-range Selection', async () => {
+		const fixture = tableFixture('table-column-add-per-row');
+		const snapshot = makeSnapshot(fixture.original, fixture.original);
+		const request = selectionRequest(JSON.stringify(operationsByFixtureId[fixture.id]));
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 3,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(adapter.replaceRange).toHaveBeenCalledExactlyOnceWith(
+			fixture.emendAnnotated,
+			0,
+			fixture.original.length,
+		);
+		expect(adapter.readCurrentText).toHaveBeenCalledOnce();
+	});
+
+	it('preserves Selection offsets and outside Unicode for structural rows', async () => {
+		const selectedText = '  | one | two |\n';
+		const replacement = '  | first | second |\n';
+		const fullText = `Café 值🙂 e\u0301\n- Table:\n  | A | B |\n  | --- | --- |\n${selectedText}  | keep | last |\n\nSuffix 值🙂 e\u0301`;
+		const snapshot = makeSnapshot(fullText, selectedText);
+		const annotatedSelection = `{author="Emend"~~${selectedText}~>${replacement}~~}`;
+		const request = selectionRequest(JSON.stringify([{
+			type: 'replace',
+			target: selectedText,
+			replacement,
+		}]));
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(adapter.replaceRange).toHaveBeenCalledExactlyOnceWith(
+			annotatedSelection,
+			snapshot.from,
+			snapshot.to,
+		);
+		const composed = `${fullText.slice(0, snapshot.from)}${annotatedSelection}${fullText.slice(snapshot.to)}`;
+		expect(composed.slice(0, snapshot.from)).toBe(fullText.slice(0, snapshot.from));
+		expect(composed.slice(snapshot.from + annotatedSelection.length)).toBe(fullText.slice(snapshot.to));
+		expect(snapshot.fullText).toBe(fullText);
 	});
 
 	it.each(['disk', 'secondary editor'] as const)(
@@ -2097,6 +2166,241 @@ describe('SelectionEditRequestCoordinator', () => {
 		expect(snapshot.fullText).toBe(fullText);
 	});
 
+	it('preserves strict in-token Selection rejection and unaffected pending bytes', async () => {
+		const pending = '{~~one~>uno~~}';
+		const fullText = `| A | B |\n| --- | --- |\n| ${pending} | two |\n| keep | last |\n`;
+		const selectedText = '| keep | last |\n';
+		const snapshot = makeSnapshot(fullText, selectedText);
+		const replacement = '| kept | final |\n';
+		const annotatedSelection = `{author="Emend"~~${selectedText}~>${replacement}~~}`;
+		const request = selectionRequest(JSON.stringify([{
+			type: 'replace',
+			target: selectedText,
+			replacement,
+		}]));
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(adapter.replaceRange).toHaveBeenCalledExactlyOnceWith(
+			annotatedSelection,
+			snapshot.from,
+			snapshot.to,
+		);
+		const composed = `${fullText.slice(0, snapshot.from)}${annotatedSelection}${fullText.slice(snapshot.to)}`;
+		expect(composed).toContain(pending);
+		expect(toRejectView(composed)).toBe(
+			'| A | B |\n| --- | --- |\n| one | two |\n| keep | last |\n',
+		);
+		expect(toAcceptView(composed)).toBe(
+			'| A | B |\n| --- | --- |\n| uno | two |\n| kept | final |\n',
+		);
+		expect(() => prepareCriticMarkupEdit(fullText, composed)).not.toThrow();
+
+		const strictSnapshot = makeSnapshot(fullText, 'one');
+		const strictRequest = selectionRequest(JSON.stringify([{
+			type: 'replace',
+			target: 'one',
+			replacement: 'first',
+		}]));
+		const strict = makeSelectionCoordinator(strictRequest, strictSnapshot);
+		const onRetry = vi.fn();
+		await expect(strict.coordinator.submit(makeSelectionSubmission(strictSnapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({
+			code: 'in-token-selection',
+			correctionEligible: false,
+		});
+		expect(strictRequest).toHaveBeenCalledOnce();
+		expect(onRetry).not.toHaveBeenCalled();
+		expectNoFreshnessOrWrite(strict.adapter);
+		expect(strictSnapshot.fullText).toBe(fullText);
+	});
+
+	it('keeps a safe-cell payload violation strictly inside a pending token terminal', async () => {
+		const fullText = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n';
+		const snapshot = makeSnapshot(fullText, 'one');
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: 'one',
+			replacement: 'bad | pipe',
+		}]);
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({
+			code: 'in-token-selection',
+			correctionEligible: false,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(onRetry).not.toHaveBeenCalled();
+		expectNoFreshnessOrWrite(adapter);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
+	it('rejects an invalid outside-token structural composition atomically', async () => {
+		const pending = '{~~one~>uno~~}';
+		const fullText = `| A | B |\n| --- | --- |\n| ${pending} | two |\n| keep | last |\n`;
+		const selectedText = '| keep | last |\n';
+		const snapshot = makeSnapshot(fullText, selectedText);
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: selectedText,
+			replacement: '| kept | final | extra |\n',
+		}]);
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({ code: 'table-structure-edit' });
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expectNoFreshnessOrWrite(adapter);
+		expect(snapshot.fullText).toBe(fullText);
+		expect(snapshot.fullText).toContain(pending);
+	});
+
+	it('rejects invalid structure across a cross-boundary pending token without freshness or native writes', async () => {
+		const fullText = '| A | B |\n| --- | --- |\n| one | two |\n| {++pending | two |\n\n++} after';
+		const selectedText = '| one | two |\n';
+		const snapshot = makeSnapshot(fullText, selectedText);
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: selectedText,
+			replacement: '| first | second | extra |\n',
+		}]);
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({ code: 'table-structure-edit', operation: 1 });
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expectNoFreshnessOrWrite(adapter);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
+	it('rejects an invalid accepted row after pending per-row cards before native Selection writes', async () => {
+		const fullText = `${tableFixture('table-column-add-per-row').emendAnnotated}\nAfter`;
+		const snapshot = makeSnapshot(fullText, fullText);
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last |\n',
+		}]);
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'text',
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expectNoFreshnessOrWrite(adapter);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
+	it('writes a valid append at a zero-length rejected insertion boundary', async () => {
+		const fullText = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const snapshot = makeSnapshot(fullText, fullText);
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last | added |\n',
+		}]);
+		const annotated = fullText.replace('\nAfter', '{author="Emend"++| keep | last | added |\n++}\nAfter');
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(adapter.replaceRange).toHaveBeenCalledExactlyOnceWith(annotated, 0, fullText.length);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
+	it('rejects an invalid-width append at a zero-length rejected insertion boundary', async () => {
+		const fullText = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const snapshot = makeSnapshot(fullText, fullText);
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last |\n',
+		}]);
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({ code: 'table-structure-edit', operation: 1, field: 'text' });
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expectNoFreshnessOrWrite(adapter);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
+	it('writes independent row replacement before pending heading content', async () => {
+		const fullText = '{author="Emend"~~| A | B |~>| Alpha | Beta |~~}\n{author="Emend"~~| --- | --- |~>| :--- | ---: |~~}\n| one | two |\n{author="Emend"++# Heading\n++}\nAfter';
+		const snapshot = makeSnapshot(fullText, fullText);
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second |\n',
+		}]);
+		const annotated = fullText.replace('| one | two |\n', '{author="Emend"~~| one | two |\n~>| first | second |\n~~}');
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(adapter.replaceRange).toHaveBeenCalledExactlyOnceWith(annotated, 0, fullText.length);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
+	it('writes independent row replacement across heading then row insertions', async () => {
+		const fullText = '{author="Emend"~~| A | B |~>| Alpha | Beta |~~}\n{author="Emend"~~| --- | --- |~>| :--- | ---: |~~}\n| one | two |\n{author="Emend"++# Heading\n++}{author="Emend"++| outside | row |\n++}\nAfter';
+		const snapshot = makeSnapshot(fullText, fullText);
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second |\n',
+		}]);
+		const annotated = fullText.replace('| one | two |\n', '{author="Emend"~~| one | two |\n~>| first | second |\n~~}');
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(adapter.replaceRange).toHaveBeenCalledExactlyOnceWith(annotated, 0, fullText.length);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
 	it('applies an enclosing Selection edit outside the token and preserves its bytes', async () => {
 		const fullText = 'before a{++x++}b after';
 		const snapshot = makeSnapshot(fullText, fullText);
@@ -2144,6 +2448,70 @@ describe('SelectionEditRequestCoordinator', () => {
 		expect(snapshot.fullText).toBe(fullText);
 	});
 });
+
+describe('stale and aborted structural Selection candidates', () => {
+	const fixture = tableFixture('table-row-replace');
+	const response = JSON.stringify(operationsByFixtureId[fixture.id]);
+
+	it('keeps a captured-editor mismatch terminal without a third request or write', async () => {
+		const snapshot = makeSnapshot(fixture.original, fixture.original);
+		const request = selectionRequest(response);
+		const {
+			adapter,
+			coordinator,
+			setCurrentText,
+		} = makeSelectionCoordinator(request, snapshot);
+		setCurrentText(`${fixture.original}| changed | elsewhere |\n`);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toThrow(STALE_ERROR);
+		expect(request).toHaveBeenCalledOnce();
+		expect(onRetry).not.toHaveBeenCalled();
+		expect(adapter.replaceRange).not.toHaveBeenCalled();
+	});
+
+	it.each(['after stream', 'during freshness'] as const)(
+		'keeps an abort %s terminal without correction or a native write',
+		async (timing) => {
+			const snapshot = makeSnapshot(fixture.original, fixture.original);
+			const controller = new AbortController();
+			const request = timing === 'after stream'
+				? vi.fn(async (): Promise<StreamResult> => {
+					controller.abort();
+					return { content: response, reasoning: '' };
+				})
+				: selectionRequest(response);
+			const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+			const onRetry = vi.fn();
+			if (timing === 'during freshness') {
+				let finishRead!: (text: string) => void;
+				adapter.readDiskText = vi.fn(() => new Promise<string>((resolve) => {
+					finishRead = resolve;
+				}));
+				const pending = coordinator.submit(makeSelectionSubmission(snapshot, {
+					signal: controller.signal,
+					callbacks: { onRetry },
+				}));
+				const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+				await vi.waitFor(() => expect(adapter.readDiskText).toHaveBeenCalledOnce());
+				controller.abort();
+				finishRead(fixture.original);
+				await rejection;
+			} else {
+				await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+					signal: controller.signal,
+					callbacks: { onRetry },
+				}))).rejects.toMatchObject({ name: 'AbortError' });
+			}
+			expect(request).toHaveBeenCalledOnce();
+			expect(onRetry).not.toHaveBeenCalled();
+			expect(adapter.replaceRange).not.toHaveBeenCalled();
+		},
+	);
+});
+
 
 describe('authoritative assembled-request capacity checks for selections', () => {
 	it('counts the complete selected text and rejects without touching the editor', async () => {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { TFile } from 'obsidian';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { AdditionalNoteSnapshot } from '../src/additional-notes-context';
@@ -56,6 +57,55 @@ const validCapacityProvider: ProviderConfig = {
 	outputReserveTokens: 8000,
 	contextCapacityInvalid: false,
 };
+
+const { operationsByFixtureId } = JSON.parse(readFileSync(
+	new URL('./fixtures/table-operations.json', import.meta.url),
+	'utf8',
+)) as { operationsByFixtureId: Record<string, unknown[]> };
+const tableFixtures = (JSON.parse(readFileSync(
+	new URL('./fixtures/track-changes-compatibility.json', import.meta.url),
+	'utf8',
+)) as { fixtures: Array<{ id: string; original: string; emendAnnotated: string }> }).fixtures;
+
+function tableFixture(id: string) {
+	const fixture = tableFixtures.find((candidate) => candidate.id === id);
+	if (!fixture) {
+		throw new Error(`Missing table fixture ${id}.`);
+	}
+	return fixture;
+}
+
+function structuralCorrectionCandidate() {
+	const firstTable = '| First | B |\n| --- | --- |\n| one | two |\n\n';
+	const secondTable = '| SOURCE SENTINEL | B |\n| :--- | ---: |\n| keep | last |\n';
+	const original = `${firstTable}${secondTable}`;
+	const validRow = {
+		type: 'replace',
+		target: '| one | two |\n',
+		replacement: '| REPLACEMENT SENTINEL | second |\n',
+	};
+	const malformedColumn = {
+		type: 'replace',
+		target: '| SOURCE SENTINEL | B |\n',
+		replacement: '| SOURCE SENTINEL | B | C |\n',
+	};
+	const corrected = [
+		{
+			type: 'replace',
+			target: '| SOURCE SENTINEL | B |',
+			replacement: '| SOURCE SENTINEL | B | C |',
+		},
+		{ type: 'replace', target: '| :--- | ---: |', replacement: '| :--- | ---: | --- |' },
+		{ type: 'replace', target: '| keep | last |\n', replacement: '| keep | last | three |\n' },
+	];
+	const correctedAnnotation = `${firstTable}{author="Emend"~~| SOURCE SENTINEL | B |~>| SOURCE SENTINEL | B | C |~~}\n{author="Emend"~~| :--- | ---: |~>| :--- | ---: | --- |~~}\n{author="Emend"~~| keep | last |\n~>| keep | last | three |\n~~}`;
+	return {
+		original,
+		invalid: JSON.stringify([validRow, malformedColumn]),
+		corrected: JSON.stringify(corrected),
+		correctedAnnotation,
+	};
+}
 
 function capacityProviderForTokens(tokens: number, slack = 1): ProviderConfig {
 	const outputReserveTokens = 1000;
@@ -934,6 +984,57 @@ describe('EditRequestCoordinator', () => {
 		);
 	});
 
+	it('rejects a later malformed structural Operation without writing', async () => {
+		const candidate = structuralCorrectionCandidate();
+		const request = editRequest(candidate.invalid);
+		const { coordinator, writer } = makeEditCoordinator(request, candidate.original);
+		const context = makeContext({ sourceText: candidate.original, markdown: candidate.original });
+		const onRetry = vi.fn();
+
+		const error = await coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		})).catch((thrown: unknown) => thrown);
+
+		expect(error).toMatchObject({
+			code: 'table-structure-edit',
+			operation: 2,
+			field: 'replacement',
+		});
+		expect((error as Error).message).toContain('Operation 2');
+		expect((error as Error).message).not.toContain('SOURCE SENTINEL');
+		expect((error as Error).message).not.toContain('REPLACEMENT SENTINEL');
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		const feedback = request.mock.calls[1]?.[0].continuation?.[1]?.content ?? '';
+		expect(feedback).toContain('"operation":2');
+		expect(feedback).not.toContain('SOURCE SENTINEL');
+		expect(feedback).not.toContain('REPLACEMENT SENTINEL');
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(candidate.original);
+	});
+
+	it('applies one corrected structural candidate atomically', async () => {
+		const candidate = structuralCorrectionCandidate();
+		const request = editRequest(candidate.invalid)
+			.mockResolvedValueOnce({ content: candidate.invalid, reasoning: '' })
+			.mockResolvedValueOnce({ content: candidate.corrected, reasoning: '' });
+		const { coordinator, writer } = makeEditCoordinator(request, candidate.original);
+		const context = makeContext({ sourceText: candidate.original, markdown: candidate.original });
+
+		await expect(coordinator.submit(makeEditSubmission({ context }))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 3,
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(writer.write).toHaveBeenCalledExactlyOnceWith(
+			context.file,
+			candidate.correctedAnnotation,
+		);
+		expect(candidate.correctedAnnotation).not.toContain('REPLACEMENT SENTINEL | second');
+	});
+
 	it('applies a comment-only operation with zero text changes and its summary item', async () => {
 		const sourceText = '# Note\nOriginal text';
 		const request = editRequest(JSON.stringify([
@@ -1018,6 +1119,45 @@ describe('EditRequestCoordinator', () => {
 			usage: { source: 'estimated' },
 		});
 		expect(writer.write).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ label: 'empty Operations', response: '[]' },
+		{
+			label: 'identical complete-row replacement',
+			response: JSON.stringify([{
+				type: 'replace',
+				target: '| one | two |\n',
+				replacement: '| one | two |\n',
+			}]),
+		},
+	])('keeps structural no-ops free of freshness reads and writes: $label', async ({ response }) => {
+		const fixture = tableFixture('table-row-replace');
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, fixture.original);
+		const context = makeContext({ sourceText: fixture.original, markdown: fixture.original });
+
+		await expect(coordinator.submit(makeEditSubmission({ context }))).resolves.toMatchObject({
+			applied: false,
+			changeCount: 0,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+	});
+
+	it('writes identical structural bytes through Full-note and full-range Selection', async () => {
+		const fixture = tableFixture('table-column-add-per-row');
+		const response = JSON.stringify(operationsByFixtureId[fixture.id]);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, fixture.original);
+		const context = makeContext({ sourceText: fixture.original, markdown: fixture.original });
+
+		await expect(coordinator.submit(makeEditSubmission({ context }))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 3,
+		});
+		expect(writer.write).toHaveBeenCalledExactlyOnceWith(context.file, fixture.emendAnnotated);
 	});
 
 	it('rejects invalid output without writing', async () => {
@@ -1197,13 +1337,275 @@ describe('EditRequestCoordinator', () => {
 		await expect(coordinator.submit(makeEditSubmission({ context }))).rejects.toMatchObject({
 			code: 'table-structure-edit',
 			operation: 1,
-			field: 'target',
+			field: 'replacement',
 			line: 1,
 		});
 
 		expect(request).toHaveBeenCalledTimes(2);
 		expect(writer.readCurrentText).not.toHaveBeenCalled();
 		expect(writer.write).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{
+			label: 'complete header replacement',
+			original: '| A | B |\n| --- | --- |\n| one | two |\n',
+			operations: [{ type: 'replace', target: '| A | B |\n', replacement: '| Alpha | Beta |\n' }],
+			annotated: '{author="Emend"~~| A | B |\n~>| Alpha | Beta |\n~~}| --- | --- |\n| one | two |\n',
+			malformed: [{ type: 'replace', target: '| A | B |', replacement: '| Alpha | Beta |' }],
+		},
+		{
+			label: 'after-delimiter insertion',
+			original: '| A | B |\n| --- | --- |\n| one | two |\n',
+			operations: [{ type: 'insert', anchor: '| --- | --- |\n', position: 'after', text: '| first | body |\n' }],
+			annotated: '| A | B |\n| --- | --- |\n{author="Emend"++| first | body |\n++}| one | two |\n',
+			malformed: [{ type: 'insert', anchor: '| --- | --- |\n', position: 'after', text: '| first | body |' }],
+		},
+		{
+			label: 'blockquote row replacement',
+			original: '> | A | B |\n> | --- | --- |\n> | one | two |\n',
+			operations: [{ type: 'replace', target: '> | one | two |\n', replacement: '> | first | second |\n' }],
+			annotated: '> | A | B |\n> | --- | --- |\n{author="Emend"~~> | one | two |\n~>> | first | second |\n~~}',
+			malformed: [{ type: 'replace', target: '> | one | two |\n', replacement: '| first | second |\n' }],
+		},
+		{
+			label: 'no-outer-pipe row replacement',
+			original: 'A | B\n--- | ---\none | two\n',
+			operations: [{ type: 'replace', target: 'one | two\n', replacement: 'first | second\n' }],
+			annotated: 'A | B\n--- | ---\n{author="Emend"~~one | two\n~>first | second\n~~}',
+			malformed: [{ type: 'replace', target: 'one | two\n', replacement: '| first | second |\n' }],
+		},
+	])('writes $label atomically and rejects its malformed counterpart', async ({
+		original,
+		operations,
+		annotated,
+		malformed,
+	}) => {
+		const validRequest = editRequest(JSON.stringify(operations));
+		const valid = makeEditCoordinator(validRequest, original);
+		const context = makeContext({ sourceText: original, markdown: original });
+		await expect(valid.coordinator.submit(makeEditSubmission({ context }))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(validRequest).toHaveBeenCalledOnce();
+		expect(valid.writer.write).toHaveBeenCalledExactlyOnceWith(context.file, annotated);
+
+		const invalidResponse = JSON.stringify(malformed);
+		const invalidRequest = editRequest(invalidResponse);
+		const invalid = makeEditCoordinator(invalidRequest, original);
+		await expect(invalid.coordinator.submit(makeEditSubmission({ context })))
+			.rejects.toMatchObject({ code: 'table-structure-edit' });
+		expect(invalidRequest).toHaveBeenCalledTimes(2);
+		expect(invalid.writer.readCurrentText).not.toHaveBeenCalled();
+		expect(invalid.writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(original);
+	});
+
+	it('rejects invalid structure across a cross-boundary pending token without reading or writing', async () => {
+		const sourceText = '| A | B |\n| --- | --- |\n| one | two |\n| {++pending | two |\n\n++} after';
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second | extra |\n',
+		}]);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({ code: 'table-structure-edit', operation: 1 });
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
+	it.each([
+		{
+			label: 'ordinal table membership changes',
+			sourceText: '{~~A | B~>A B~~}\n| --- | --- |\n| a | b |\n\n| H | I |\n| ---- | ---- |\n| one | two |\n\n| C | D |\n{~~nope~>| --- | --- |~~}\n| c | d |',
+			operations: [
+				{ type: 'replace', target: '| H | I |', replacement: '| H | I | J |' },
+				{ type: 'replace', target: '| ---- | ---- |', replacement: '| ---- | ---- | ---- |' },
+				{ type: 'replace', target: '| one | two |\n', replacement: '| one | two | three | four |\n' },
+			],
+		},
+		{
+			label: 'outside projection violation before nested Operation',
+			sourceText: '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n| keep | last |\n| pending | {~~two~>two |\n\n~~} after',
+			operations: [
+				{ type: 'replace', target: '| keep | last |\n', replacement: '| kept | final |\n' },
+				{ type: 'replace', target: 'one', replacement: 'bad | pipe' },
+			],
+		},
+	])('rejects $label before the Full-note writer', async ({ sourceText, operations }) => {
+		const response = JSON.stringify(operations);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'replacement',
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
+	it('rejects source-table replacement across a crossing region before the Full-note writer', async () => {
+		const sourceText = '{~~A | B~>A B~~}\n--- | ---\none | two\nC | D\n{++--- | ---++}\nc | d {++\n\n++}';
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: 'one | two\n',
+			replacement: 'first | second\n',
+		}]);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'replacement',
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
+	it('rejects an invalid accepted row after pending per-row cards before the Full-note writer', async () => {
+		const sourceText = `${tableFixture('table-column-add-per-row').emendAnnotated}\nAfter`;
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last |\n',
+		}]);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({
+			code: 'table-structure-edit',
+			operation: 1,
+			field: 'text',
+		});
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
+	it('writes a valid append at a zero-length rejected insertion boundary', async () => {
+		const sourceText = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last | added |\n',
+		}]);
+		const annotated = sourceText.replace('\nAfter', '{author="Emend"++| keep | last | added |\n++}\nAfter');
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+
+		await expect(coordinator.submit(makeEditSubmission({ context }))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(writer.write).toHaveBeenCalledExactlyOnceWith(context.file, annotated);
+		expect(context.sourceText).toBe(sourceText);
+	});
+
+	it('rejects an invalid-width append at a zero-length rejected insertion boundary', async () => {
+		const sourceText = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last |\n',
+		}]);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({ code: 'table-structure-edit', operation: 1, field: 'text' });
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
+	it('writes independent row replacement before pending heading content', async () => {
+		const sourceText = '{author="Emend"~~| A | B |~>| Alpha | Beta |~~}\n{author="Emend"~~| --- | --- |~>| :--- | ---: |~~}\n| one | two |\n{author="Emend"++# Heading\n++}\nAfter';
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second |\n',
+		}]);
+		const annotated = sourceText.replace('| one | two |\n', '{author="Emend"~~| one | two |\n~>| first | second |\n~~}');
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+
+		await expect(coordinator.submit(makeEditSubmission({ context }))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(writer.write).toHaveBeenCalledExactlyOnceWith(context.file, annotated);
+		expect(context.sourceText).toBe(sourceText);
+	});
+
+	it('writes independent row replacement across heading then row insertions', async () => {
+		const sourceText = '{author="Emend"~~| A | B |~>| Alpha | Beta |~~}\n{author="Emend"~~| --- | --- |~>| :--- | ---: |~~}\n| one | two |\n{author="Emend"++# Heading\n++}{author="Emend"++| outside | row |\n++}\nAfter';
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second |\n',
+		}]);
+		const annotated = sourceText.replace('| one | two |\n', '{author="Emend"~~| one | two |\n~>| first | second |\n~~}');
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+
+		await expect(coordinator.submit(makeEditSubmission({ context }))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(writer.write).toHaveBeenCalledExactlyOnceWith(context.file, annotated);
+		expect(context.sourceText).toBe(sourceText);
 	});
 
 	it.each([
@@ -1456,6 +1858,71 @@ describe('EditRequestCoordinator', () => {
 		expect(request).toHaveBeenCalledTimes(2);
 		expect(writer.write).not.toHaveBeenCalled();
 	});
+});
+
+
+describe('stale and aborted structural candidates', () => {
+	const fixture = tableFixture('table-row-replace');
+	const response = JSON.stringify(operationsByFixtureId[fixture.id]);
+
+	it('keeps a Full-note disk/editor mismatch terminal without a third request or write', async () => {
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(
+			request,
+			`${fixture.original}| changed | elsewhere |\n`,
+		);
+		const context = makeContext({ sourceText: fixture.original, markdown: fixture.original });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toThrow('The note changed while Emend was responding. No edits were applied.');
+		expect(request).toHaveBeenCalledOnce();
+		expect(onRetry).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+	});
+
+	it.each(['after stream', 'during freshness'] as const)(
+		'keeps an abort %s terminal without correction or a write',
+		async (timing) => {
+			const controller = new AbortController();
+			const request = timing === 'after stream'
+				? vi.fn(async (): Promise<StreamResult> => {
+					controller.abort();
+					return { content: response, reasoning: '' };
+				})
+				: editRequest(response);
+			const { coordinator, writer } = makeEditCoordinator(request, fixture.original);
+			const context = makeContext({ sourceText: fixture.original, markdown: fixture.original });
+			const onRetry = vi.fn();
+			if (timing === 'during freshness') {
+				let finishRead!: (text: string) => void;
+				writer.readCurrentText = vi.fn(() => new Promise<string>((resolve) => {
+					finishRead = resolve;
+				}));
+				const pending = coordinator.submit(makeEditSubmission({
+					context,
+					signal: controller.signal,
+					callbacks: { onReasoning: vi.fn(), onRetry },
+				}));
+				const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+				await vi.waitFor(() => expect(writer.readCurrentText).toHaveBeenCalledOnce());
+				controller.abort();
+				finishRead(fixture.original);
+				await rejection;
+			} else {
+				await expect(coordinator.submit(makeEditSubmission({
+					context,
+					signal: controller.signal,
+					callbacks: { onReasoning: vi.fn(), onRetry },
+				}))).rejects.toMatchObject({ name: 'AbortError' });
+			}
+			expect(request).toHaveBeenCalledOnce();
+			expect(onRetry).not.toHaveBeenCalled();
+			expect(writer.write).not.toHaveBeenCalled();
+		},
+	);
 });
 
 

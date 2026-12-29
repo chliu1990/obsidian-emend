@@ -3,12 +3,17 @@ import { describe, expect, it } from 'vitest';
 import {
 	parseCriticMarkup,
 	prepareCriticMarkupEdit,
+	toAcceptView,
 	toRejectView,
 } from '../src/critic-markup';
 import {
 	findMarkdownEditViolation,
 	type GuardedMarkdownOperation,
 } from '../src/markdown-edit-guards';
+import {
+	compileEditOperations,
+	operationEditStrategy,
+} from '../src/operation-edit-strategy';
 
 type FixtureDisposition = 'selected' | 'rejected-alternative';
 
@@ -170,29 +175,13 @@ const fixtures = parseFixtureCatalog(raw);
 const selectedFixtureIds = fixtures
 	.filter((fixture) => fixture.disposition === 'selected')
 	.map((fixture) => fixture.id);
-
-function toAcceptView(text: string): string {
-	const tokens = parseCriticMarkup(text);
-	let result = '';
-	let cursor = 0;
-	for (const token of tokens) {
-		result += text.slice(cursor, token.start);
-		switch (token.type) {
-			case 'insertion':
-			case 'highlight':
-				result += token.content;
-				break;
-			case 'deletion':
-			case 'comment':
-				break;
-			case 'substitution':
-				result += token.newText ?? '';
-				break;
-		}
-		cursor = token.end;
-	}
-	return result + text.slice(cursor);
-}
+const selectedTableFixtures = fixtures.filter((fixture) =>
+	fixture.disposition === 'selected' && fixture.family.startsWith('table-')
+);
+const { operationsByFixtureId } = JSON.parse(readFileSync(
+	new URL('./fixtures/table-operations.json', import.meta.url),
+	'utf8',
+)) as { operationsByFixtureId: Record<string, unknown[]> };
 
 function validFixture(overrides: Record<string, unknown> = {}): Record<string, unknown> {
 	return {
@@ -429,30 +418,145 @@ describe('Track Changes compatibility fixture catalog', () => {
 			});
 		}
 	});
+
+	it('compiles every selected PR08 table fixture from exact Operations', () => {
+		expect(Object.keys(operationsByFixtureId)).toEqual([
+			'table-cell-escaped-pipe-minimized',
+			'table-row-insert-append',
+			'table-row-insert-interior',
+			'table-row-delete',
+			'table-row-replace',
+			'table-column-add-per-row',
+			'table-column-delete-per-row',
+			'table-delimiter-replace',
+			'table-cross-cell-replace',
+			'table-crlf-row-replace',
+		]);
+		expect(selectedTableFixtures.map((fixture) => fixture.id)).toEqual(
+			Object.keys(operationsByFixtureId),
+		);
+		for (const excluded of [
+			'table-column-add-whole-table',
+			'table-column-delete-whole-table',
+			'list-item-insert',
+			'list-item-delete',
+			'blockquote-line-replace',
+		]) {
+			expect(operationsByFixtureId).not.toHaveProperty(excluded);
+		}
+		for (const fixture of selectedTableFixtures) {
+			const response = JSON.stringify(operationsByFixtureId[fixture.id]);
+			const compiled = compileEditOperations(fixture.original, response);
+			expect(compiled).toBe(fixture.emendAnnotated);
+			expect(operationEditStrategy.prepareEdit(fixture.original, response).changeCount)
+				.toBe(fixture.changeCount);
+			expect(toRejectView(compiled)).toBe(fixture.original);
+			expect(toAcceptView(compiled)).toBe(fixture.accepted);
+		}
+	});
+
+	it.each([
+		{
+			label: 'complete header replacement',
+			original: '| A | B |\n| --- | --- |\n| one | two |\n',
+			operations: [{ type: 'replace', target: '| A | B |\n', replacement: '| Alpha | Beta |\n' }],
+			annotated: '{author="Emend"~~| A | B |\n~>| Alpha | Beta |\n~~}| --- | --- |\n| one | two |\n',
+			accepted: '| Alpha | Beta |\n| --- | --- |\n| one | two |\n',
+			malformed: [{ type: 'replace', target: '| A | B |', replacement: '| Alpha | Beta |' }],
+		},
+		{
+			label: 'after-delimiter insertion',
+			original: '| A | B |\n| --- | --- |\n| one | two |\n',
+			operations: [{ type: 'insert', anchor: '| --- | --- |\n', position: 'after', text: '| first | body |\n' }],
+			annotated: '| A | B |\n| --- | --- |\n{author="Emend"++| first | body |\n++}| one | two |\n',
+			accepted: '| A | B |\n| --- | --- |\n| first | body |\n| one | two |\n',
+			malformed: [{ type: 'insert', anchor: '| --- | --- |\n', position: 'after', text: '| first | body |' }],
+		},
+		{
+			label: 'blockquote row replacement',
+			original: '> | A | B |\n> | --- | --- |\n> | one | two |\n',
+			operations: [{ type: 'replace', target: '> | one | two |\n', replacement: '> | first | second |\n' }],
+			annotated: '> | A | B |\n> | --- | --- |\n{author="Emend"~~> | one | two |\n~>> | first | second |\n~~}',
+			accepted: '> | A | B |\n> | --- | --- |\n> | first | second |\n',
+			malformed: [{ type: 'replace', target: '> | one | two |\n', replacement: '| first | second |\n' }],
+		},
+		{
+			label: 'no-outer-pipe row replacement',
+			original: 'A | B\n--- | ---\none | two\n',
+			operations: [{ type: 'replace', target: 'one | two\n', replacement: 'first | second\n' }],
+			annotated: 'A | B\n--- | ---\n{author="Emend"~~one | two\n~>first | second\n~~}',
+			accepted: 'A | B\n--- | ---\nfirst | second\n',
+			malformed: [{ type: 'replace', target: 'one | two\n', replacement: '| first | second |\n' }],
+		},
+	])('compiles exact $label bytes and rejects its malformed counterpart', ({
+		original,
+		operations,
+		annotated,
+		accepted,
+		malformed,
+	}) => {
+		const compiled = compileEditOperations(original, JSON.stringify(operations));
+		expect(compiled).toBe(annotated);
+		expect(toRejectView(compiled)).toBe(original);
+		expect(toAcceptView(compiled)).toBe(accepted);
+		expect(operationEditStrategy.prepareEdit(original, JSON.stringify(operations)).changeCount)
+			.toBe(1);
+		expect(() => compileEditOperations(original, JSON.stringify(malformed)))
+			.toThrow(expect.objectContaining({ code: 'table-structure-edit' }));
+	});
 });
 
 describe('current Track Changes compatibility boundaries', () => {
-	it('keeps row, column, delimiter, and cross-cell Operations fail-closed', () => {
+	it('rejects noncanonical whole-table, partial-row, and incomplete-column Operations', () => {
 		const fullText = '| Alpha | Beta |\n| --- | --- |\n| one | two |';
 		const operations = [
-			targetOperation(fullText, '| one | two |'),
-			targetOperation(fullText, '| Beta |'),
-			targetOperation(fullText, '| --- | --- |'),
-			targetOperation(fullText, 'one | two', {
+			targetOperation(fullText, fullText, {
 				operationType: 'replace',
-				replacement: 'first | second',
+				replacement: '| Alpha | New | Beta |\n| --- | --- | --- |\n| one | two | three |',
+			}),
+			targetOperation(fullText, '| one | two', {
+				operationType: 'replace',
+				replacement: '| first | second',
+			}),
+			targetOperation(fullText, '| Beta |'),
+			targetOperation(fullText, '| --- | --- |', {
+				operationType: 'replace',
+				replacement: '| :--- | ---: |',
 			}),
 		];
-		const lines = [3, 1, 2, 3];
+		const lines = [1, 3, 1, 2];
+		const fields = ['target', 'target', 'target', 'replacement'] as const;
 		for (const [index, operation] of operations.entries()) {
 			expect(findMarkdownEditViolation(fullText, [operation])).toEqual({
 				code: 'table-structure-edit',
 				operation: 1,
 				operationType: operation.operationType,
-				field: 'target',
+				field: fields[index],
 				line: lines[index],
 			});
 		}
+	});
+
+	it('does not prefer whole-table substitution', () => {
+		const fixture = selectedTableFixtures.find((candidate) =>
+			candidate.id === 'table-column-add-per-row'
+		);
+		if (!fixture) {
+			throw new Error('Per-row fixture missing.');
+		}
+		const prepared = operationEditStrategy.prepareEdit(
+			fixture.original,
+			JSON.stringify(operationsByFixtureId[fixture.id]),
+		);
+		expect(prepared.changeCount).toBe(3);
+		expect(parseCriticMarkup(prepared.annotatedMarkdown)).toHaveLength(3);
+		const wholeTable = [{
+			type: 'replace',
+			target: fixture.original,
+			replacement: fixture.accepted,
+		}];
+		expect(() => compileEditOperations(fixture.original, JSON.stringify(wholeTable)))
+			.toThrow(expect.objectContaining({ code: 'table-structure-edit' }));
 	});
 
 	it('preserves legacy other-author metadata byte-for-byte', () => {

@@ -252,6 +252,31 @@ export function toRejectView(text: string): string {
 	return result + text.slice(cursor);
 }
 
+export function toAcceptView(text: string): string {
+	const tokens = parseCriticMarkup(text);
+	let result = '';
+	let cursor = 0;
+
+	for (const token of tokens) {
+		result += text.slice(cursor, token.start);
+		switch (token.type) {
+			case 'insertion':
+			case 'highlight':
+				result += token.content;
+				break;
+			case 'deletion':
+			case 'comment':
+				break;
+			case 'substitution':
+				result += token.newText ?? '';
+				break;
+		}
+		cursor = token.end;
+	}
+
+	return result + text.slice(cursor);
+}
+
 export function prepareCriticMarkupEdit(
 	original: string,
 	response: string,
