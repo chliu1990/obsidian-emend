@@ -1520,6 +1520,52 @@ describe('EditRequestCoordinator', () => {
 		expect(context.sourceText).toBe(sourceText);
 	});
 
+	it('writes a valid append at a zero-length rejected insertion boundary', async () => {
+		const sourceText = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last | added |\n',
+		}]);
+		const annotated = sourceText.replace('\nAfter', '{author="Emend"++| keep | last | added |\n++}\nAfter');
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+
+		await expect(coordinator.submit(makeEditSubmission({ context }))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(writer.write).toHaveBeenCalledExactlyOnceWith(context.file, annotated);
+		expect(context.sourceText).toBe(sourceText);
+	});
+
+	it('rejects an invalid-width append at a zero-length rejected insertion boundary', async () => {
+		const sourceText = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last |\n',
+		}]);
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeEditSubmission({
+			context,
+			callbacks: { onReasoning: vi.fn(), onRetry },
+		}))).rejects.toMatchObject({ code: 'table-structure-edit', operation: 1, field: 'text' });
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expect(writer.readCurrentText).not.toHaveBeenCalled();
+		expect(writer.write).not.toHaveBeenCalled();
+		expect(context.sourceText).toBe(sourceText);
+	});
+
 	it.each([
 		[
 			'minimized delimiter fragmentation',

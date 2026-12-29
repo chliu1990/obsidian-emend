@@ -2315,6 +2315,50 @@ describe('SelectionEditRequestCoordinator', () => {
 		expect(snapshot.fullText).toBe(fullText);
 	});
 
+	it('writes a valid append at a zero-length rejected insertion boundary', async () => {
+		const fullText = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const snapshot = makeSnapshot(fullText, fullText);
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last | added |\n',
+		}]);
+		const annotated = fullText.replace('\nAfter', '{author="Emend"++| keep | last | added |\n++}\nAfter');
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(adapter.replaceRange).toHaveBeenCalledExactlyOnceWith(annotated, 0, fullText.length);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
+	it('rejects an invalid-width append at a zero-length rejected insertion boundary', async () => {
+		const fullText = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const snapshot = makeSnapshot(fullText, fullText);
+		const response = JSON.stringify([{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last |\n',
+		}]);
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+		const onRetry = vi.fn();
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot, {
+			callbacks: { onRetry },
+		}))).rejects.toMatchObject({ code: 'table-structure-edit', operation: 1, field: 'text' });
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(onRetry).toHaveBeenCalledOnce();
+		expectNoFreshnessOrWrite(adapter);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
 	it('applies an enclosing Selection edit outside the token and preserves its bytes', async () => {
 		const fullText = 'before a{++x++}b after';
 		const snapshot = makeSnapshot(fullText, fullText);

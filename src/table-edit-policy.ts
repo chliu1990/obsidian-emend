@@ -65,7 +65,9 @@ interface ClassifiedTableOperation {
 interface ProjectionToken {
 	readonly start: number;
 	readonly end: number;
+	readonly projectedStart: number;
 	readonly rejectedLength: number;
+	readonly insertion: boolean;
 }
 
 interface ProjectionSegment {
@@ -261,7 +263,9 @@ function createRejectedProjection(fullText: string): RejectedProjection | undefi
 			projectedTokens.push({
 				start: token.start,
 				end: token.end,
+				projectedStart: projectedCursor,
 				rejectedLength: rejected.length,
+				insertion: token.type === 'insertion',
 			});
 			if (rejected.length > 0) {
 				const contentOffset = token.raw.indexOf(token.content);
@@ -387,11 +391,11 @@ function rawCompositionTable(
 	if (cached) {
 		return cached;
 	}
-	const start = rawOffset(projection, table.start);
-	const end = rawOffset(projection, table.end);
+	const start = rawOffset(projection, table.start, 'start');
+	const end = rawOffset(projection, table.end, 'end');
 	const header = rawCompositionRow(projection, table.header);
-	const delimiterStart = rawOffset(projection, table.delimiter.start);
-	const delimiterEnd = rawOffset(projection, table.delimiter.end);
+	const delimiterStart = rawOffset(projection, table.delimiter.start, 'start');
+	const delimiterEnd = rawOffset(projection, table.delimiter.end, 'end');
 	const body = table.body.map((row) => rawCompositionRow(projection, row));
 	if (
 		start === undefined ||
@@ -423,13 +427,13 @@ function rawCompositionRow(
 	projection: RejectedProjection,
 	row: MarkdownTableRow,
 ): MarkdownTableRow | undefined {
-	const start = rawOffset(projection, row.start);
-	const end = rawOffset(projection, row.end);
-	const contentStart = rawOffset(projection, row.contentStart);
-	const contentEnd = rawOffset(projection, row.contentEnd);
+	const start = rawOffset(projection, row.start, 'start');
+	const end = rawOffset(projection, row.end, 'end');
+	const contentStart = rawOffset(projection, row.contentStart, 'start');
+	const contentEnd = rawOffset(projection, row.contentEnd, 'end');
 	const cells = row.cells.map((cell) => ({
-		start: rawOffset(projection, cell.start),
-		end: rawOffset(projection, cell.end),
+		start: rawOffset(projection, cell.start, 'start'),
+		end: rawOffset(projection, cell.end, 'end'),
 	}));
 	if (
 		start === undefined ||
@@ -452,7 +456,19 @@ function rawCompositionRow(
 function rawOffset(
 	projection: RejectedProjection,
 	offset: number,
+	direction: 'start' | 'end',
 ): number | undefined {
+	if (direction === 'end') {
+		let insertionEnd: number | undefined;
+		for (const token of projection.tokens) {
+			if (token.insertion && token.rejectedLength === 0 && token.projectedStart === offset) {
+				insertionEnd = token.end;
+			}
+		}
+		if (insertionEnd !== undefined) {
+			return insertionEnd;
+		}
+	}
 	for (const segment of projection.segments) {
 		if (offset < segment.projectedStart || offset > segment.projectedEnd) {
 			continue;

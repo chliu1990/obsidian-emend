@@ -41,7 +41,7 @@ const { operationsByFixtureId } = JSON.parse(readFileSync(
 const tableFixtures = (JSON.parse(readFileSync(
 	new URL('./fixtures/track-changes-compatibility.json', import.meta.url),
 	'utf8',
-)) as { fixtures: Array<{ id: string; original: string }> }).fixtures;
+)) as { fixtures: Array<{ id: string; original: string; emendAnnotated: string }> }).fixtures;
 
 function tableFixture(id: string) {
 	const fixture = tableFixtures.find((candidate) => candidate.id === id);
@@ -1486,6 +1486,32 @@ describe('Markdown structural edit safeguards', () => {
 		expect(prepared.annotatedMarkdown).toBe(expected);
 		expect(acceptWholeNote(prepared.annotatedMarkdown)).toBe(testCase.candidateAccepted);
 		expect(toRejectView(prepared.annotatedMarkdown)).toBe(testCase.candidateRejected);
+	});
+
+	it('compiles a valid append at a zero-length rejected insertion boundary', () => {
+		const pending = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const prepared = prepare(pending, [{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last | added |\n',
+		}]);
+		const expected = pending.replace('\nAfter', '{author="Emend"++| keep | last | added |\n++}\nAfter');
+		expect(prepared.changeCount).toBe(1);
+		expect(prepared.annotatedMarkdown).toBe(expected);
+		expect(acceptWholeNote(expected)).toBe('| A | B | C |\n| --- | --- | --- |\n| one | two | three |\n| added | row | three |\n| keep | last | added |\n\nAfter');
+		expect(toRejectView(expected)).toBe('| A | B |\n| --- | --- |\n| one | two |\n\nAfter');
+	});
+
+	it('rejects an invalid-width append at a zero-length rejected insertion boundary', () => {
+		const pending = `${tableFixture('table-column-add-per-row').emendAnnotated}{author="Emend"++| added | row | three |\n++}\nAfter`;
+		const error = structuralError(() => prepare(pending, [{
+			type: 'insert',
+			anchor: '\nAfter',
+			position: 'before',
+			text: '| keep | last |\n',
+		}]));
+		expect(error).toMatchObject({ code: 'table-structure-edit', operation: 1, field: 'text' });
 	});
 
 	it('retains an outside projection violation before a strictly nested Operation', () => {

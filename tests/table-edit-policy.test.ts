@@ -617,6 +617,24 @@ describe('structural table edit policy', () => {
 		expect(findTableEditViolation(plan)).toBeUndefined();
 	});
 
+	it('accepts a valid append at a zero-length rejected insertion boundary', () => {
+		const pendingInsertion = createEmendCriticMarkupToken('insertion', '| added | row | three |\n');
+		const pending = `${pendingPerRow}${pendingInsertion}\nAfter`;
+		const plan = planTableEdits(pending, [
+			insertOperation(pending, pending.indexOf('\nAfter'), '| keep | last | added |\n'),
+		]);
+		expect(getTableReplacementMode(plan, 1)).toBe('whole-target');
+		expect(findTableEditViolation(plan)).toBeUndefined();
+	});
+
+	it('rejects an invalid-width append at a zero-length rejected insertion boundary', () => {
+		const pendingInsertion = createEmendCriticMarkupToken('insertion', '| added | row | three |\n');
+		const pending = `${pendingPerRow}${pendingInsertion}\nAfter`;
+		expectTableViolation(pending, [
+			insertOperation(pending, pending.indexOf('\nAfter'), '| keep | last |\n'),
+		], 1, 'text');
+	});
+
 	it('defers invalid pending-token compositions to CriticMarkup validation', () => {
 		const fullText = '| A | B |\n| --- | --- |\n| {~~one~>uno~~} | two |\n';
 		const nested = replaceOperation(
