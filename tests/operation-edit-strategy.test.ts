@@ -145,6 +145,10 @@ function pendingHiddenCases() {
 	] as const;
 }
 
+function pendingBlockSource(block: string): string {
+	return `{author="Emend"~~| A | B |~>| Alpha | Beta |~~}\n{author="Emend"~~| --- | --- |~>| :--- | ---: |~~}\n| one | two |\n{author="Emend"++${block}++}\nAfter`;
+}
+
 describe('operation EditStrategy protocol', () => {
 	it('compiles an insertion before an unchanged anchor', () => {
 		expect(prepare('Alpha beta', [
@@ -1512,6 +1516,20 @@ describe('Markdown structural edit safeguards', () => {
 			text: '| keep | last |\n',
 		}]));
 		expect(error).toMatchObject({ code: 'table-structure-edit', operation: 1, field: 'text' });
+	});
+
+	it.each(['# Heading\n', '\nParagraph after table.\n'])('compiles independent row replacement before pending block content %j', (block) => {
+		const pending = pendingBlockSource(block);
+		const prepared = prepare(pending, [{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second |\n',
+		}]);
+		const expected = pending.replace('| one | two |\n', '{author="Emend"~~| one | two |\n~>| first | second |\n~~}');
+		expect(prepared.changeCount).toBe(1);
+		expect(prepared.annotatedMarkdown).toBe(expected);
+		expect(acceptWholeNote(expected)).toBe(`| Alpha | Beta |\n| :--- | ---: |\n| first | second |\n${block}\nAfter`);
+		expect(toRejectView(expected)).toBe('| A | B |\n| --- | --- |\n| one | two |\n\nAfter');
 	});
 
 	it('retains an outside projection violation before a strictly nested Operation', () => {

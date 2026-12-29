@@ -33,6 +33,12 @@ interface PendingHiddenCase {
 const pendingHeader = `${createEmendCriticMarkupToken('substitution', `${H2}\n~>| Alpha | Beta |\n`)}${D2}\n${R1}\n`;
 const pendingDelimiter = `${H2}\n${createEmendCriticMarkupToken('substitution', `${D2}\n~>| :--- | ---: |\n`)}${R1}\n`;
 const pendingPerRow = `${createEmendCriticMarkupToken('substitution', `${H2}~>${H3}`)}\n${createEmendCriticMarkupToken('substitution', `${D2}~>${D3}`)}\n${createEmendCriticMarkupToken('substitution', `${R1}\n~>${R3}\n`)}`;
+function pendingBlockInsertion(text: string): string {
+	const header = createEmendCriticMarkupToken('substitution', `${H2}~>| Alpha | Beta |`);
+	const delimiter = createEmendCriticMarkupToken('substitution', `${D2}~>| :--- | ---: |`);
+	return `${header}\n${delimiter}\n${R1}\n${createEmendCriticMarkupToken('insertion', text)}\nAfter`;
+}
+
 const pendingHiddenCases: readonly PendingHiddenCase[] = [
 	{
 		label: 'pending header row',
@@ -633,6 +639,13 @@ describe('structural table edit policy', () => {
 		expectTableViolation(pending, [
 			insertOperation(pending, pending.indexOf('\nAfter'), '| keep | last |\n'),
 		], 1, 'text');
+	});
+
+	it.each(['# Heading\n', '\nParagraph after table.\n'])('accepts independent row replacement before pending block content %j', (block) => {
+		const pending = pendingBlockInsertion(block);
+		expect(findTableEditViolation(planTableEdits(pending, [
+			wholeReplaceOperation(pending, `${R1}\n`, '| first | second |\n'),
+		]))).toBeUndefined();
 	});
 
 	it('defers invalid pending-token compositions to CriticMarkup validation', () => {

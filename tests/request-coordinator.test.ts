@@ -1566,6 +1566,27 @@ describe('EditRequestCoordinator', () => {
 		expect(context.sourceText).toBe(sourceText);
 	});
 
+	it('writes independent row replacement before pending heading content', async () => {
+		const sourceText = '{author="Emend"~~| A | B |~>| Alpha | Beta |~~}\n{author="Emend"~~| --- | --- |~>| :--- | ---: |~~}\n| one | two |\n{author="Emend"++# Heading\n++}\nAfter';
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second |\n',
+		}]);
+		const annotated = sourceText.replace('| one | two |\n', '{author="Emend"~~| one | two |\n~>| first | second |\n~~}');
+		const request = editRequest(response);
+		const { coordinator, writer } = makeEditCoordinator(request, sourceText);
+		const context = makeContext({ sourceText, markdown: sourceText });
+
+		await expect(coordinator.submit(makeEditSubmission({ context }))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(writer.write).toHaveBeenCalledExactlyOnceWith(context.file, annotated);
+		expect(context.sourceText).toBe(sourceText);
+	});
+
 	it.each([
 		[
 			'minimized delimiter fragmentation',

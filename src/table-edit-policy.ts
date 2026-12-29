@@ -68,6 +68,7 @@ interface ProjectionToken {
 	readonly projectedStart: number;
 	readonly rejectedLength: number;
 	readonly insertion: boolean;
+	readonly content: string;
 }
 
 interface ProjectionSegment {
@@ -266,6 +267,7 @@ function createRejectedProjection(fullText: string): RejectedProjection | undefi
 				projectedStart: projectedCursor,
 				rejectedLength: rejected.length,
 				insertion: token.type === 'insertion',
+				content: token.content,
 			});
 			if (rejected.length > 0) {
 				const contentOffset = token.raw.indexOf(token.content);
@@ -392,7 +394,7 @@ function rawCompositionTable(
 		return cached;
 	}
 	const start = rawOffset(projection, table.start, 'start');
-	const end = rawOffset(projection, table.end, 'end');
+	const end = rawOffset(projection, table.end, 'end', table);
 	const header = rawCompositionRow(projection, table.header);
 	const delimiterStart = rawOffset(projection, table.delimiter.start, 'start');
 	const delimiterEnd = rawOffset(projection, table.delimiter.end, 'end');
@@ -457,11 +459,17 @@ function rawOffset(
 	projection: RejectedProjection,
 	offset: number,
 	direction: 'start' | 'end',
+	table?: MarkdownTable,
 ): number | undefined {
-	if (direction === 'end') {
+	if (direction === 'end' && table) {
 		let insertionEnd: number | undefined;
 		for (const token of projection.tokens) {
-			if (token.insertion && token.rejectedLength === 0 && token.projectedStart === offset) {
+			if (
+				token.insertion &&
+				token.rejectedLength === 0 &&
+				token.projectedStart === offset &&
+				isTableContinuationInsertion(projection, token, table)
+			) {
 				insertionEnd = token.end;
 			}
 		}
@@ -482,6 +490,29 @@ function rawOffset(
 		return segment.rawStart + offset - segment.projectedStart;
 	}
 	return undefined;
+}
+
+function isTableContinuationInsertion(
+	projection: RejectedProjection,
+	token: ProjectionToken,
+	table: MarkdownTable,
+): boolean {
+	const inserted = parseSingleRow(token.content);
+	const header = getRowProfile(projection.fullText, table.header, projection.lines);
+	if (!inserted || !header) {
+		return false;
+	}
+	const previous = table.body[table.body.length - 1] ?? tableRowFromDelimiter(table, projection.lines);
+	const requiredEnding = projection.fullText.slice(previous.contentEnd, previous.end);
+	if (!requiredEnding || inserted.line.ending !== requiredEnding) {
+		return false;
+	}
+	const insertedProfile = profileForSingleRow(token.content, inserted.line);
+	return (
+		insertedProfile.cellCount > 1 ||
+		insertedProfile.leadingOuterPipe ||
+		insertedProfile.trailingOuterPipe
+	) && sameRowIdentity(insertedProfile, header);
 }
 
 function classifyOperation(
