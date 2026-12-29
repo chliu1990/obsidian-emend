@@ -33,10 +33,15 @@ interface PendingHiddenCase {
 const pendingHeader = `${createEmendCriticMarkupToken('substitution', `${H2}\n~>| Alpha | Beta |\n`)}${D2}\n${R1}\n`;
 const pendingDelimiter = `${H2}\n${createEmendCriticMarkupToken('substitution', `${D2}\n~>| :--- | ---: |\n`)}${R1}\n`;
 const pendingPerRow = `${createEmendCriticMarkupToken('substitution', `${H2}~>${H3}`)}\n${createEmendCriticMarkupToken('substitution', `${D2}~>${D3}`)}\n${createEmendCriticMarkupToken('substitution', `${R1}\n~>${R3}\n`)}`;
-function pendingBlockInsertion(text: string): string {
+function pendingAdjacentInsertions(texts: readonly string[]): string {
 	const header = createEmendCriticMarkupToken('substitution', `${H2}~>| Alpha | Beta |`);
 	const delimiter = createEmendCriticMarkupToken('substitution', `${D2}~>| :--- | ---: |`);
-	return `${header}\n${delimiter}\n${R1}\n${createEmendCriticMarkupToken('insertion', text)}\nAfter`;
+	const insertions = texts.map((text) => createEmendCriticMarkupToken('insertion', text)).join('');
+	return `${header}\n${delimiter}\n${R1}\n${insertions}\nAfter`;
+}
+
+function pendingBlockInsertion(text: string): string {
+	return pendingAdjacentInsertions([text]);
 }
 
 const pendingHiddenCases: readonly PendingHiddenCase[] = [
@@ -643,6 +648,17 @@ describe('structural table edit policy', () => {
 
 	it.each(['# Heading\n', '\nParagraph after table.\n'])('accepts independent row replacement before pending block content %j', (block) => {
 		const pending = pendingBlockInsertion(block);
+		expect(findTableEditViolation(planTableEdits(pending, [
+			wholeReplaceOperation(pending, `${R1}\n`, '| first | second |\n'),
+		]))).toBeUndefined();
+	});
+
+	it.each([
+		['# Heading\n', '| outside | row |\n'],
+		['| outside | row |\n', '# Heading\n'],
+		['# Heading\n', '| outside | row | extra |\n'],
+	])('accepts independent row replacement across ordered adjacent insertions %j', (...blocks) => {
+		const pending = pendingAdjacentInsertions(blocks);
 		expect(findTableEditViolation(planTableEdits(pending, [
 			wholeReplaceOperation(pending, `${R1}\n`, '| first | second |\n'),
 		]))).toBeUndefined();

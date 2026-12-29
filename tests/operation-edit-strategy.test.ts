@@ -145,8 +145,13 @@ function pendingHiddenCases() {
 	] as const;
 }
 
+function pendingAdjacentSource(blocks: readonly string[]): string {
+	const insertions = blocks.map((block) => `{author="Emend"++${block}++}`).join('');
+	return `{author="Emend"~~| A | B |~>| Alpha | Beta |~~}\n{author="Emend"~~| --- | --- |~>| :--- | ---: |~~}\n| one | two |\n${insertions}\nAfter`;
+}
+
 function pendingBlockSource(block: string): string {
-	return `{author="Emend"~~| A | B |~>| Alpha | Beta |~~}\n{author="Emend"~~| --- | --- |~>| :--- | ---: |~~}\n| one | two |\n{author="Emend"++${block}++}\nAfter`;
+	return pendingAdjacentSource([block]);
 }
 
 describe('operation EditStrategy protocol', () => {
@@ -1529,6 +1534,24 @@ describe('Markdown structural edit safeguards', () => {
 		expect(prepared.changeCount).toBe(1);
 		expect(prepared.annotatedMarkdown).toBe(expected);
 		expect(acceptWholeNote(expected)).toBe(`| Alpha | Beta |\n| :--- | ---: |\n| first | second |\n${block}\nAfter`);
+		expect(toRejectView(expected)).toBe('| A | B |\n| --- | --- |\n| one | two |\n\nAfter');
+	});
+
+	it.each([
+		['# Heading\n', '| outside | row |\n'],
+		['| outside | row |\n', '# Heading\n'],
+		['# Heading\n', '| outside | row | extra |\n'],
+	])('compiles independent row replacement across ordered adjacent insertions %j', (...blocks) => {
+		const pending = pendingAdjacentSource(blocks);
+		const prepared = prepare(pending, [{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second |\n',
+		}]);
+		const expected = pending.replace('| one | two |\n', '{author="Emend"~~| one | two |\n~>| first | second |\n~~}');
+		expect(prepared.changeCount).toBe(1);
+		expect(prepared.annotatedMarkdown).toBe(expected);
+		expect(acceptWholeNote(expected)).toBe(`| Alpha | Beta |\n| :--- | ---: |\n| first | second |\n${blocks.join('')}\nAfter`);
 		expect(toRejectView(expected)).toBe('| A | B |\n| --- | --- |\n| one | two |\n\nAfter');
 	});
 

@@ -464,14 +464,13 @@ function rawOffset(
 	if (direction === 'end' && table) {
 		let insertionEnd: number | undefined;
 		for (const token of projection.tokens) {
-			if (
-				token.insertion &&
-				token.rejectedLength === 0 &&
-				token.projectedStart === offset &&
-				isTableContinuationInsertion(projection, token, table)
-			) {
-				insertionEnd = token.end;
+			if (!token.insertion || token.rejectedLength !== 0 || token.projectedStart !== offset) {
+				continue;
 			}
+			if (!isTableContinuationInsertion(projection, token, table)) {
+				break;
+			}
+			insertionEnd = token.end;
 		}
 		if (insertionEnd !== undefined) {
 			return insertionEnd;

@@ -2380,6 +2380,27 @@ describe('SelectionEditRequestCoordinator', () => {
 		expect(snapshot.fullText).toBe(fullText);
 	});
 
+	it('writes independent row replacement across heading then row insertions', async () => {
+		const fullText = '{author="Emend"~~| A | B |~>| Alpha | Beta |~~}\n{author="Emend"~~| --- | --- |~>| :--- | ---: |~~}\n| one | two |\n{author="Emend"++# Heading\n++}{author="Emend"++| outside | row |\n++}\nAfter';
+		const snapshot = makeSnapshot(fullText, fullText);
+		const response = JSON.stringify([{
+			type: 'replace',
+			target: '| one | two |\n',
+			replacement: '| first | second |\n',
+		}]);
+		const annotated = fullText.replace('| one | two |\n', '{author="Emend"~~| one | two |\n~>| first | second |\n~~}');
+		const request = selectionRequest(response);
+		const { adapter, coordinator } = makeSelectionCoordinator(request, snapshot);
+
+		await expect(coordinator.submit(makeSelectionSubmission(snapshot))).resolves.toMatchObject({
+			applied: true,
+			changeCount: 1,
+		});
+		expect(request).toHaveBeenCalledOnce();
+		expect(adapter.replaceRange).toHaveBeenCalledExactlyOnceWith(annotated, 0, fullText.length);
+		expect(snapshot.fullText).toBe(fullText);
+	});
+
 	it('applies an enclosing Selection edit outside the token and preserves its bytes', async () => {
 		const fullText = 'before a{++x++}b after';
 		const snapshot = makeSnapshot(fullText, fullText);
